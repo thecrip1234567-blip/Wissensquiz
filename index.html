@@ -92,11 +92,21 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <span id="err" class="err" role="alert"></span>
   </div>
 
-  <footer>KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 8 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js"></script>
+<script src="fragen.js?v=8"></script>
 <script>
+const APP_VERSION = "8";
+(async () => {
+  try {
+    const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
+    const v = (await r.text()).trim();
+    if (r.ok && v && v !== APP_VERSION && !location.search.includes("v=" + v)) {
+      location.replace(location.pathname + "?v=" + v);
+    }
+  } catch (e) {}
+})();
 const CATS = [
   {key:"Allgemeinwissen", icon:"🌍"},
   {key:"Naturwissenschaft", icon:"🔬"},
