@@ -42,6 +42,8 @@ details a{color:var(--accent)}
 .row{display:flex;gap:8px;margin-top:8px}
 .row input{flex:1}
 #keymsg{font-size:13px;margin-top:8px}
+.zoom{display:inline-flex;align-items:center;gap:6px}
+.zoom button{padding:6px 12px;font-size:14px}
 footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
 </style>
 </head>
@@ -74,6 +76,10 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
         <option value="schwer">Schwer</option>
       </select>
     </label>
+    <span class="zoom">Größe
+      <button id="zoomout" aria-label="Kleiner">A−</button>
+      <button id="zoomin" aria-label="Größer">A+</button>
+    </span>
     <span id="stats">Runde 0 · Punkte 0 / 0</span>
   </div>
 
@@ -360,6 +366,17 @@ $("reset").onclick = () => {
   store.set("wq_state", state);
   updateStats();
 };
+let zoom = Number(store.get("wq_zoom", 1)) || 1;
+function applyZoom(){
+  zoom = Math.min(1.4, Math.max(0.6, Math.round(zoom * 10) / 10));
+  document.body.style.zoom = zoom;
+  store.set("wq_zoom", zoom);
+  $("zoomout").disabled = zoom <= 0.6;
+  $("zoomin").disabled = zoom >= 1.4;
+}
+$("zoomout").onclick = () => { zoom -= 0.1; applyZoom(); };
+$("zoomin").onclick = () => { zoom += 0.1; applyZoom(); };
+applyZoom();
 updateStats();
 updateKeyState();
 if (!getKey()) $("settings").open = true;
