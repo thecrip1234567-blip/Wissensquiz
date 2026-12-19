@@ -85,7 +85,7 @@ function updateStats(){
 }
 
 function buildPrompt(level){
-  const avoid = recent.slice(-24).map(q => "- " + q).join("\n");
+  const avoid = recent.slice(-12).map(q => "- " + q).join("\n");
   return `Erstelle genau 4 Multiple-Choice-Quizfragen auf Deutsch, Schwierigkeit: ${level}.
 Je eine Frage zu diesen Themen, in dieser Reihenfolge: Allgemeinwissen, Naturwissenschaft, Geschichte, Alltagsmathematik (eine kurze Rechenaufgabe aus dem Alltag, z. B. Einkaufen, Prozente, Zeit, Verbrauch).
 Regeln:
@@ -126,23 +126,11 @@ async function fetchOnce(level){
   if (wait > 0) await sleep(wait);
   lastCall = Date.now();
   store.set("wq_lastcall", lastCall);
-  const res = await fetch("https://text.pollinations.ai/openai", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({
-      model: "openai",
-      seed: Math.floor(Math.random() * 1e9),
-      messages: [
-        {role: "system", content: "Du bist ein sorgfältiger Quiz-Autor. Du antwortest ausschließlich mit gültigem json."},
-        {role: "user", content: buildPrompt(level)}
-      ]
-    })
-  });
+  const url = "https://text.pollinations.ai/" + encodeURIComponent(buildPrompt(level))
+    + "?seed=" + Math.floor(Math.random() * 1e9);
+  const res = await fetch(url);
   if (!res.ok) throw new Error("HTTP " + res.status);
-  const text = await res.text();
-  let content = text;
-  try { const d = JSON.parse(text); content = d.choices?.[0]?.message?.content ?? d; } catch (e) {}
-  return validate(extractJSON(content));
+  return validate(extractJSON(await res.text()));
 }
 
 async function fetchQuestions(level){
@@ -238,7 +226,7 @@ async function nextRound(){
   } catch (e) {
     current = [];
     $("quiz").innerHTML = "";
-    $("err").textContent = "Fragen konnten nicht geladen werden. Bitte gleich nochmal versuchen.";
+    $("err").textContent = "Fragen konnten nicht geladen werden (" + (e && e.message || "Fehler") + "). Bitte gleich nochmal versuchen.";
   }
   clearInterval(timer);
   loading = false;
