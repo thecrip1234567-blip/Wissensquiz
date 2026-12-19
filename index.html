@@ -63,7 +63,7 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
       <input id="key" type="password" placeholder="API-Schlüssel einfügen" autocomplete="off" autocapitalize="off" spellcheck="false">
       <button id="savekey">Speichern</button>
     </div>
-    <div class="row"><button id="delkey">Schlüssel löschen</button></div>
+    <div class="row"><button id="testkey">KI testen</button><button id="delkey">Schlüssel löschen</button></div>
     <div id="keymsg"></div>
     <p class="note" style="margin-top:10px">Der Schlüssel bleibt nur auf diesem Gerät gespeichert. Ohne Schlüssel kommen die Fragen aus dem eingebauten Fragenkatalog.</p>
   </details>
@@ -140,32 +140,45 @@ function updateKeyState(){
 }
 
 /* ---------- Gemini ---------- */
-async function apiErr(res){
+async function apiErr(res, model){
   let msg = "HTTP " + res.status;
   try { const d = await res.json(); if (d.error && d.error.message) msg = d.error.message; } catch (e) {}
   if (res.status === 400 && /API key/i.test(msg)) msg = "API-Schlüssel ungültig";
-  if (res.status === 403) msg = "API-Schlüssel nicht berechtigt";
-  if (res.status === 429) msg = "Tageslimit erreicht, später wieder";
-  return new Error(msg);
+  else if (res.status === 403) msg = "API-Schlüssel nicht berechtigt";
+  else if (res.status === 429) msg = "Limit erreicht";
+  const e = new Error((model ? model + ": " : "") + msg.slice(0, 140));
+  e.status = res.status;
+  return e;
 }
 
-async function resolveModel(key){
-  const cached = store.get("wq_model", "");
-  if (cached) return cached;
+async function listModels(key){
+  const cached = store.get("wq_models", null);
+  if (Array.isArray(cached) && cached.length) return cached;
   const res = await fetch(API + "models?pageSize=200", {headers: {"x-goog-api-key": key}});
   if (!res.ok) throw await apiErr(res);
   const data = await res.json();
   const names = (data.models || [])
     .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
-    .map(m => m.name.replace("models/", ""));
-  const bad = /(lite|tts|image|audio|live|embed|preview|exp|thinking|robotics|banana|veo|imagen|learnlm|gemma)/i;
-  let pick = names.find(n => n === "gemini-flash-latest")
-    || names.filter(n => /^gemini-[\d.]+-flash$/.test(n)).sort((a, b) => parseFloat(b.split("-")[1]) - parseFloat(a.split("-")[1]))[0]
-    || names.find(n => /flash/.test(n) && !bad.test(n))
-    || names.find(n => /^gemini/.test(n) && !bad.test(n));
-  if (!pick) throw new Error("Kein passendes Gemini-Modell gefunden");
-  store.set("wq_model", pick);
-  return pick;
+    .map(m => m.name.replace("models/", ""))
+    .filter(n => /^gemini/.test(n) && !/(tts|image|audio|live|embed|robotics|banana|veo|imagen|learnlm|computer|native)/i.test(n));
+  const ver = n => parseFloat((n.match(/gemini-([\d.]+)/) || [0, 0])[1]);
+  const score = n => {
+    if (n === "gemini-flash-latest") return 0;
+    if (/^gemini-[\d.]+-flash$/.test(n)) return 1;
+    if (n === "gemini-flash-lite-latest") return 2;
+    if (/^gemini-[\d.]+-flash-lite$/.test(n)) return 3;
+    if (/flash/.test(n) && !/(preview|exp)/.test(n)) return 4;
+    if (/flash/.test(n)) return 5;
+    return 6;
+  };
+  const sorted = names.sort((x, y) => score(x) - score(y) || ver(y) - ver(x)).slice(0, 8);
+  if (!sorted.length) throw new Error("Kein passendes Gemini-Modell gefunden");
+  store.set("wq_models", sorted);
+  return sorted;
+}
+
+async function resolveModel(key){
+  return (await listModels(key))[0];
 }
 
 function buildPrompt(level){
@@ -184,42 +197,91 @@ Antworte nur mit json in genau diesem Format:
 }
 
 function extractJSON(text){
-  const start = text.indexOf("{"), end = text.lastIndexOf("}");
-  if (start < 0 || end < 0) throw new Error("Antwort der KI unlesbar");
+  text = String(text || "").replace(/```(?:json)?/gi, "");
+  const s1 = text.indexOf("{"), s2 = text.indexOf("[");
+  const start = s1 < 0 ? s2 : (s2 < 0 ? s1 : Math.min(s1, s2));
+  const end = Math.max(text.lastIndexOf("}"), text.lastIndexOf("]"));
+  if (start < 0 || end < start) throw new Error("Antwort der KI unlesbar");
   return JSON.parse(text.slice(start, end + 1));
 }
 
+function findList(data){
+  if (Array.isArray(data)) return data;
+  if (data && typeof data === "object") {
+    for (const k of ["fragen", "questions", "quiz", "items"]) if (Array.isArray(data[k])) return data[k];
+    for (const v of Object.values(data)) { const l = findList(v); if (l) return l; }
+  }
+  return null;
+}
+
+function normalize(q){
+  if (!q || typeof q !== "object") return null;
+  const frage = q.frage || q.question || q.text;
+  let answers = q.antworten || q.answers || q.optionen || q.options || q.auswahl;
+  if (answers && !Array.isArray(answers) && typeof answers === "object") answers = Object.values(answers);
+  if (!frage || !Array.isArray(answers) || answers.length < 4) return null;
+  answers = answers.slice(0, 4).map(a => typeof a === "object" && a ? String(a.text || a.antwort || Object.values(a)[0]) : String(a));
+  let r = q.richtig ?? q.correct ?? q.loesung ?? q.answer ?? q.richtige_antwort;
+  let idx = -1;
+  if (typeof r === "number") idx = r;
+  else if (typeof r === "string") {
+    const t = r.trim();
+    if (/^[0-3]$/.test(t)) idx = Number(t);
+    else if (/^[A-Da-d]$/.test(t)) idx = t.toUpperCase().charCodeAt(0) - 65;
+    else idx = answers.findIndex(a => a.trim().toLowerCase() === t.toLowerCase());
+  }
+  if (!(idx >= 0 && idx <= 3)) return null;
+  return {frage: String(frage), antworten: answers, richtig: idx, erklaerung: String(q.erklaerung || q.explanation || q.erklärung || "")};
+}
+
 function validate(data){
-  const list = data && (data.fragen || data.questions);
-  if (!Array.isArray(list) || list.length < 4) throw new Error("KI lieferte zu wenige Fragen");
-  return list.slice(0, 4).map((q, i) => {
-    const answers = q.antworten || q.answers;
-    const idx = Number(q.richtig ?? q.correct);
-    if (!q.frage || !Array.isArray(answers) || answers.length !== 4 || !(idx >= 0 && idx <= 3)) throw new Error("KI-Antwort im falschen Format");
-    return shuffleAnswers({thema: CATS[i].key, icon: CATS[i].icon, frage: String(q.frage), antworten: answers.map(String), richtig: idx, erklaerung: String(q.erklaerung || q.explanation || "")});
+  const list = findList(data);
+  if (!list) throw new Error("KI-Antwort ohne Fragen");
+  const good = list.map(normalize).filter(Boolean).slice(0, 4);
+  if (good.length < 2) throw new Error("KI-Antwort im falschen Format");
+  const backup = fromCatalog();
+  return CATS.map((c, i) => {
+    const q = good[i];
+    if (!q) return backup[i];
+    return shuffleAnswers({thema: c.key, icon: c.icon, ...q});
   });
 }
 
-async function fetchAI(level, key){
-  let model = await resolveModel(key);
+async function callModel(model, key, level){
   const body = JSON.stringify({
     contents: [{role: "user", parts: [{text: buildPrompt(level)}]}],
     generationConfig: {responseMimeType: "application/json", temperature: 1}
   });
-  let res = await fetch(API + "models/" + model + ":generateContent", {
+  const res = await fetch(API + "models/" + model + ":generateContent", {
     method: "POST", headers: {"Content-Type": "application/json", "x-goog-api-key": key}, body
   });
-  if (res.status === 404) {
-    store.del("wq_model");
-    model = await resolveModel(key);
-    res = await fetch(API + "models/" + model + ":generateContent", {
-      method: "POST", headers: {"Content-Type": "application/json", "x-goog-api-key": key}, body
-    });
-  }
-  if (!res.ok) throw await apiErr(res);
+  if (!res.ok) throw await apiErr(res, model);
   const data = await res.json();
-  const text = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const text = parts.filter(p => !p.thought).map(p => p.text || "").join("");
+  if (!text) {
+    const why = data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason || "leere Antwort";
+    throw new Error(model + ": " + why);
+  }
   return validate(extractJSON(text));
+}
+
+async function fetchAI(level, key){
+  const models = await listModels(key);
+  let lastErr;
+  for (const m of models.slice(0, 4)) {
+    try {
+      const q = await callModel(m, key, level);
+      if (models[0] !== m) store.set("wq_models", [m, ...models.filter(x => x !== m)]);
+      return q;
+    } catch (e) {
+      lastErr = e;
+      if (e.status === 400 && /Schlüssel/.test(e.message)) break;
+      if (e.status === 403) break;
+      if (e.status === 404) store.del("wq_models");
+    }
+  }
+  throw lastErr || new Error("KI nicht erreichbar");
 }
 
 /* ---------- Fragenkatalog ---------- */
@@ -341,21 +403,38 @@ $("savekey").onclick = async () => {
   const msg = $("keymsg");
   if (!k) { msg.style.color = "var(--bad)"; msg.textContent = "Bitte zuerst einen Schlüssel einfügen."; return; }
   msg.style.color = "var(--muted)"; msg.textContent = "Prüfe Schlüssel …";
-  store.del("wq_model");
+  store.del("wq_models");
   try {
-    const model = await resolveModel(k);
+    await resolveModel(k);
     store.set("wq_key", k);
     $("key").value = "";
-    msg.style.color = "var(--ok)"; msg.textContent = "Gespeichert. KI aktiv (" + model + ").";
-    prefetch = null;
     updateKeyState();
+    msg.textContent = "Schlüssel gespeichert. Teste KI-Fragen …";
+    const level = $("level").value;
+    const q = await fetchAI(level, k);
+    prefetch = Promise.resolve({level, q});
+    msg.style.color = "var(--ok)"; msg.textContent = "KI funktioniert (" + store.get("wq_models", [""])[0] + "). Die nächste Runde kommt von der KI.";
   } catch (e) {
-    msg.style.color = "var(--bad)"; msg.textContent = "Schlüssel funktioniert nicht: " + e.message;
+    msg.style.color = "var(--bad)"; msg.textContent = "KI-Test fehlgeschlagen: " + e.message;
+  }
+};
+$("testkey").onclick = async () => {
+  const msg = $("keymsg");
+  if (!getKey()) { msg.style.color = "var(--bad)"; msg.textContent = "Noch kein Schlüssel gespeichert."; return; }
+  msg.style.color = "var(--muted)"; msg.textContent = "Teste KI-Fragen …";
+  store.del("wq_models");
+  try {
+    const level = $("level").value;
+    const q = await fetchAI(level, getKey());
+    prefetch = Promise.resolve({level, q});
+    msg.style.color = "var(--ok)"; msg.textContent = "KI funktioniert (" + store.get("wq_models", [""])[0] + ").";
+  } catch (e) {
+    msg.style.color = "var(--bad)"; msg.textContent = "KI-Test fehlgeschlagen: " + e.message;
   }
 };
 $("key").oninput = () => { $("keymsg").textContent = ""; };
 $("delkey").onclick = () => {
-  store.del("wq_key"); store.del("wq_model"); prefetch = null;
+  store.del("wq_key"); store.del("wq_models"); prefetch = null;
   $("keymsg").style.color = "var(--muted)"; $("keymsg").textContent = "Schlüssel gelöscht.";
   updateKeyState();
 };
