@@ -77,6 +77,9 @@ details a{color:var(--accent)}
 .rank:last-child{border-bottom:none}
 .rank.win{font-weight:600}
 [hidden]{display:none!important}
+.catbox{border-top:1px solid var(--border);padding:10px 0}
+.cattitle{font-size:15px;font-weight:600}
+.catwin{font-size:14px;color:var(--ok);margin:2px 0 4px}
 footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
 </style>
 </head>
@@ -154,12 +157,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
 
   <div id="result" hidden></div>
 
-  <footer>Version 16 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 17 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=16"></script>
+<script src="fragen.js?v=17"></script>
 <script>
-const APP_VERSION = "16";
+const APP_VERSION = "17";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -473,6 +476,60 @@ function buildTurns(players, blocks){
   return turns;
 }
 
+function addCat(pl, thema, right){
+  pl.cats = pl.cats || {};
+  const c = pl.cats[thema] || (pl.cats[thema] = {r: 0, t: 0});
+  c.t++;
+  if (right) c.r++;
+}
+
+function categoryStats(){
+  const wrap = document.createElement("div");
+  wrap.style.textAlign = "left";
+  wrap.style.marginTop = "22px";
+  const h = document.createElement("div");
+  h.style.fontWeight = "600";
+  h.style.marginBottom = "8px";
+  h.textContent = "📊 Wer war in welcher Kategorie am besten?";
+  wrap.appendChild(h);
+  CATS.forEach(c => {
+    const rows = game.players.map(p => {
+      const x = (p.cats || {})[c.key] || {r: 0, t: 0};
+      return {name: p.name, r: x.r, t: x.t, p: x.t ? x.r / x.t : -1};
+    }).filter(x => x.t > 0);
+    const box = document.createElement("div");
+    box.className = "catbox";
+    const title = document.createElement("div");
+    title.className = "cattitle";
+    title.textContent = c.icon + " " + c.key;
+    box.appendChild(title);
+    if (!rows.length) {
+      const n = document.createElement("div"); n.className = "note"; n.textContent = "Keine Fragen gespielt";
+      box.appendChild(n); wrap.appendChild(box); return;
+    }
+    rows.sort((a, b) => b.p - a.p || b.r - a.r);
+    const best = rows[0];
+    const winners = rows.filter(x => x.p === best.p && x.r === best.r);
+    const w = document.createElement("div");
+    w.className = "catwin";
+    w.textContent = best.r === 0 ? "Niemand hatte hier eine richtige Antwort" :
+      (winners.length === 1 ? "🏅 " + best.name : "🏅 " + winners.map(x => x.name).join(" & ") + " (gleichauf)") + ` · ${Math.round(best.p * 100)} %`;
+    box.appendChild(w);
+    rows.forEach(x => {
+      const row = document.createElement("div");
+      row.className = "drow";
+      const n = document.createElement("span"); n.textContent = x.name;
+      const bar = document.createElement("div"); bar.className = "dbar";
+      const f = document.createElement("span"); f.style.width = Math.round(x.p * 100) + "%"; bar.appendChild(f);
+      const v = document.createElement("span"); v.className = "dval"; v.textContent = `${Math.round(x.p * 100)} % (${x.r}/${x.t})`;
+      row.append(n, bar, v);
+      box.appendChild(row);
+    });
+    wrap.appendChild(box);
+  });
+  return wrap;
+}
+
 function saveGame(){ store.set("wq_game", game); }
 
 function showView(v){
@@ -500,7 +557,7 @@ function startGame(){
   const p = planFor(names.length, setup.dur);
   game = {
     single: setup.single,
-    players: names.map(n => ({name: n, score: 0, total: 0})),
+    players: names.map(n => ({name: n, score: 0, total: 0, cats: {}})),
     planned: p.blocks, dur: setup.dur, extra: 0,
     turns: buildTurns(names.length, p.blocks),
     turn: -1, current: [], src: "", why: "",
@@ -597,6 +654,7 @@ function render(){
         $("err").textContent = "";
         pl.total++;
         if (i === q.richtig) pl.score++;
+        addCat(pl, q.thema, i === q.richtig);
         if (game.single) {
           const st = stats[q.thema] || (stats[q.thema] = {r: 0, t: 0});
           st.t++;
@@ -622,6 +680,7 @@ function render(){
       if (q.given != null) return;
       q.given = -1;
       pl.total++;
+      addCat(pl, q.thema, false);
       tipBtn.style.display = "none";
       skipBtn.style.display = "none";
       showResult(-1);
@@ -765,6 +824,7 @@ function finishGame(){
       card.appendChild(row);
     });
   }
+  if (!game.single) card.appendChild(categoryStats());
   const again = document.createElement("button");
   again.className = "primary";
   again.style.marginTop = "18px";
