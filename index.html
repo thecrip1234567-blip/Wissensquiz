@@ -71,11 +71,6 @@ details a{color:var(--accent)}
 .plan{background:var(--bg);border-radius:10px;padding:10px 12px;font-size:14px;margin:14px 0}
 .turn{background:var(--card);border:2px solid var(--accent);border-radius:14px;padding:12px 16px;margin-bottom:12px;font-size:16px}
 .turn small{display:block;color:var(--muted);font-size:13px}
-.clock{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:15px;font-variant-numeric:tabular-nums}
-.clock .track{flex:1;height:8px;background:var(--bg);border-radius:6px;overflow:hidden}
-.clock .fill{height:100%;background:var(--accent);border-radius:6px;transition:width .25s linear}
-.clock.low{color:var(--bad)}
-.clock.low .fill{background:var(--bad)}
 .ready{text-align:center;padding:28px 16px}
 .ready .big{font-size:26px;font-weight:600;margin:6px 0 10px}
 .rank{display:grid;grid-template-columns:32px 1fr auto;gap:8px;align-items:center;text-align:left;padding:8px 4px;border-bottom:1px solid var(--border);font-size:15px}
@@ -159,12 +154,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
 
   <div id="result" hidden></div>
 
-  <footer>Version 14 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 15 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=14"></script>
+<script src="fragen.js?v=15"></script>
 <script>
-const APP_VERSION = "14";
+const APP_VERSION = "15";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -419,8 +414,8 @@ function startPrefetch(){
 }
 
 /* ---------- Spielablauf ---------- */
-const BLOCK_SEC = 45;               // Antwortzeit pro Fragerunde (4 Fragen)
-const BLOCK_MIN = 1;                // eine Fragerunde dauert ca. 1 Minute inkl. Auswertung
+const SKIP_SEC = 45;                // nach 45 s ohne Antwort erscheint "Überspringen"
+const BLOCK_MIN = 1;                // Planungswert: ca. 1 Minute pro Fragerunde (4 Fragen) inkl. Übergabe
 const DURATIONS = [5, 10, 15, 20, 25, 30];
 let setup = Object.assign({single: true, count: 2, dur: 10, names: []}, store.get("wq_setup", {}));
 let game = store.get("wq_game", null);
@@ -429,7 +424,7 @@ let timer = null;
 function planFor(players, dur){
   const blocks = Math.max(1, Math.round(dur / BLOCK_MIN / players));
   const totalBlocks = blocks * players;
-  return {blocks, perPlayer: blocks * 4, totalQ: totalBlocks * 4, totalBlocks, minutes: totalBlocks * BLOCK_MIN};
+  return {blocks, perPlayer: blocks * 4, totalQ: totalBlocks * 4, totalBlocks};
 }
 function playerNames(){
   if (setup.single) return ["Du"];
@@ -464,10 +459,9 @@ function renderSetup(){
   });
   const players = setup.single ? 1 : setup.count;
   const p = planFor(players, setup.dur);
-  let txt = (setup.single ? "Du bekommst " : "Jeder Spieler bekommt ") + `<b>${p.blocks} ${p.blocks === 1 ? "Fragerunde" : "Fragerunden"}</b> à 4 Fragen (= ${p.perPlayer} Fragen, alle 4 Themen ${p.blocks === 1 ? "einmal" : p.blocks + "-mal"}).`;
-  txt += `<br>Insgesamt ${p.totalBlocks} Fragerunden · Spieldauer <b>ca. ${p.minutes} Minuten</b>`;
-  if (Math.abs(p.minutes - setup.dur) > 3) txt += `<br><small>Jeder Spieler bekommt mindestens eine Fragerunde, deshalb weicht die Dauer ab.</small>`;
-  txt += `<br><small>Pro Fragerunde: ${BLOCK_SEC} Sekunden Antwortzeit, ca. 1 Minute inklusive Auswertung.</small>`;
+  let txt = (setup.single ? "Du bekommst " : "Jeder Spieler bekommt ") + `<b>mindestens ${p.blocks} ${p.blocks === 1 ? "Fragerunde" : "Fragerunden"}</b> à 4 Fragen (= ${p.perPlayer} Fragen).`;
+  txt += `<br>Spieldauer: <b>mindestens ${setup.dur} Minuten</b>`;
+  txt += `<br><small>Seid ihr schneller, kommen automatisch weitere Fragerunden dazu, bis die ${setup.dur} Minuten erreicht sind${setup.single ? "" : ", immer für alle Spieler gleich viele"}. Länger darf es dauern, kürzer nie.</small>`;
   $("plan").innerHTML = txt;
   $("resume").hidden = !(game && !game.finished);
 }
@@ -476,56 +470,6 @@ function buildTurns(players, blocks){
   const turns = [];
   for (let b = 0; b < blocks; b++) for (let p = 0; p < players; p++) turns.push({p, n: 4});
   return turns;
-}
-
-/* ---------- 45-Sekunden-Uhr pro Fragerunde ---------- */
-let clockTimer = null;
-function blockLeft(){
-  if (!game) return 0;
-  return Math.max(0, (game.left ?? BLOCK_SEC * 1000) - (game.tickFrom ? Date.now() - game.tickFrom : 0));
-}
-function startClock(){
-  game.left = game.left ?? BLOCK_SEC * 1000;
-  game.tickFrom = Date.now();
-  saveGame();
-  clearInterval(clockTimer);
-  clockTimer = setInterval(tickClock, 250);
-  tickClock();
-}
-function pauseClock(){
-  clearInterval(clockTimer);
-  if (game && game.tickFrom) { game.left = blockLeft(); game.tickFrom = null; saveGame(); }
-}
-function stopClock(){
-  clearInterval(clockTimer);
-  if (game) { game.left = blockLeft(); game.tickFrom = null; game.clockDone = true; saveGame(); }
-  drawClock();
-}
-function drawClock(){
-  const el = $("clock");
-  if (!el || !game) return;
-  const ms = blockLeft();
-  const sec = Math.ceil(ms / 1000);
-  el.querySelector(".fill").style.width = (ms / (BLOCK_SEC * 1000) * 100) + "%";
-  el.querySelector(".t").textContent = game.clockDone ? (ms > 0 ? "✓ fertig" : "⏰ Zeit um") : `⏱ ${sec} s`;
-  el.classList.toggle("low", !game.clockDone && sec <= 10);
-}
-function tickClock(){
-  drawClock();
-  if (game && !game.clockDone && game.tickFrom && blockLeft() <= 0) timeUp();
-}
-function timeUp(){
-  clearInterval(clockTimer);
-  const t = game.turns[game.turn];
-  const pl = game.players[t.p];
-  game.current.forEach(q => { if (q.given == null) { q.given = -1; pl.total++; } });
-  game.left = 0; game.tickFrom = null; game.clockDone = true;
-  saveGame();
-  renderTurnHeader();
-  render();
-  updateBar();
-  updateNextButton();
-  $("err").textContent = "⏰ Die Zeit ist um. Unbeantwortete Fragen zählen als falsch.";
 }
 
 function saveGame(){ store.set("wq_game", game); }
@@ -545,8 +489,9 @@ function elapsed(){ return game ? (game.elapsed || 0) + (game.runningSince ? (Da
 
 function updateBar(){
   if (!game || game.finished || $("game").hidden) { $("stats").textContent = ""; return; }
-  const done = game.players.reduce((a, p) => a + p.total, 0);
-  $("stats").textContent = `⏱ ${fmtTime(elapsed())} / ca. ${game.minutes} Min · Frage ${Math.min(done + 1, game.totalQ)}/${game.totalQ}`;
+  const left = game.dur * 60 - elapsed();
+  $("stats").textContent = `⏱ ${fmtTime(elapsed())} / mind. ${game.dur}:00` + (left > 0 ? "" : " ✓");
+  if (!loading && game.turn >= 0 && game.current.length && !game.waiting) updateNextButton();
 }
 
 function startGame(){
@@ -555,7 +500,7 @@ function startGame(){
   game = {
     single: setup.single,
     players: names.map(n => ({name: n, score: 0, total: 0})),
-    perPlayer: p.perPlayer, totalQ: p.totalQ, minutes: p.minutes, dur: setup.dur,
+    planned: p.blocks, dur: setup.dur, extra: 0,
     turns: buildTurns(names.length, p.blocks),
     turn: -1, current: [], src: "", why: "",
     elapsed: 0, runningSince: Date.now(), finished: false
@@ -574,22 +519,16 @@ function renderTurnHeader(){
   const b = document.createElement("div");
   const s = document.createElement("small");
   if (game.single) {
-    const blocks = game.turns.length;
-    b.textContent = `Runde ${game.turn + 1} von ${blocks}`;
+    const r = game.turn + 1;
+    b.textContent = r > game.planned ? `Zusatzrunde ${r - game.planned}` : `Runde ${r} von mind. ${game.planned}`;
     s.textContent = `Punkte: ${pl.score} / ${pl.total}`;
   } else {
     b.textContent = `🎯 ${pl.name} ist dran`;
     const round = Math.floor(game.turn / game.players.length) + 1;
-    const rounds = Math.ceil(game.turns.length / game.players.length);
-    s.textContent = `Runde ${round} von ${rounds} · ${pl.name}: ${pl.score} ${pl.score === 1 ? "Punkt" : "Punkte"} · ` +
+    s.textContent = (round > game.planned ? `Zusatzrunde ${round - game.planned}` : `Runde ${round} von mind. ${game.planned}`) + ` · ${pl.name}: ${pl.score} ${pl.score === 1 ? "Punkt" : "Punkte"} · ` +
       game.players.filter(x => x !== pl).map(x => `${x.name}: ${x.score}`).join(" · ");
   }
-  const clock = document.createElement("div");
-  clock.className = "clock";
-  clock.id = "clock";
-  clock.innerHTML = '<span class="t"></span><div class="track"><div class="fill"></div></div>';
-  box.append(b, s, clock);
-  drawClock();
+  box.append(b, s);
 }
 
 function render(){
@@ -601,10 +540,10 @@ function render(){
     card.className = "card ready";
     const a = document.createElement("div"); a.className = "note"; a.textContent = "Handy weitergeben an";
     const b = document.createElement("div"); b.className = "big"; b.textContent = "🎯 " + game.players[t0.p].name;
-    const c = document.createElement("div"); c.textContent = `4 Fragen · ${BLOCK_SEC} Sekunden Zeit`;
+    const c = document.createElement("div"); c.textContent = "4 Fragen · in Ruhe überlegen";
     const go = document.createElement("button");
     go.className = "primary"; go.style.marginTop = "16px"; go.textContent = "▶ Los geht's";
-    go.onclick = () => { game.waiting = false; saveGame(); render(); startClock(); updateNextButton(); };
+    go.onclick = () => { game.waiting = false; saveGame(); render(); updateNextButton(); };
     card.append(a, b, c, go);
     box.appendChild(card);
     $("next").hidden = true;
@@ -645,13 +584,13 @@ function render(){
     const showResult = i => {
       opts.children[q.richtig].classList.add("ok");
       if (i >= 0 && i !== q.richtig) opts.children[i].classList.add("bad");
-      exp.textContent = (i === q.richtig ? "✅ Richtig! " : i < 0 ? "⏰ Zeit abgelaufen. " : "❌ Leider falsch. ") + q.erklaerung;
+      exp.textContent = (i === q.richtig ? "✅ Richtig! " : i < 0 ? "⏭ Übersprungen (zählt als falsch). " : "❌ Leider falsch. ") + q.erklaerung;
     };
     q.antworten.forEach((txt, i) => {
       const b = document.createElement("button");
       b.textContent = txt;
       b.onclick = () => {
-        if (q.given != null || game.clockDone) return;
+        if (q.given != null) return;
         q.given = i;
         tipBtn.style.display = "none";
         $("err").textContent = "";
@@ -665,7 +604,7 @@ function render(){
           renderDashboard();
         }
         showResult(i);
-        if (game.current.every(x => x.given != null)) stopClock();
+        skipBtn.style.display = "none";
         saveGame();
         renderTurnHeader();
         updateBar();
@@ -673,13 +612,37 @@ function render(){
       };
       opts.appendChild(b);
     });
+    const skipBtn = document.createElement("button");
+    skipBtn.className = "tipbtn";
+    skipBtn.style.marginLeft = "8px";
+    skipBtn.textContent = "⏭ Überspringen";
+    skipBtn.style.display = "none";
+    skipBtn.onclick = () => {
+      if (q.given != null) return;
+      q.given = -1;
+      pl.total++;
+      tipBtn.style.display = "none";
+      skipBtn.style.display = "none";
+      showResult(-1);
+      saveGame();
+      renderTurnHeader();
+      updateBar();
+      updateNextButton();
+    };
     if (q.given != null) showResult(q.given);
-    else setTimeout(() => {
-      if (q.given != null || !card.isConnected) return;
-      tipBtn.style.display = "";
-      requestAnimationFrame(() => tipBtn.classList.add("show"));
-    }, 5000);
-    card.append(tag, title, opts, tipBtn, tip, exp);
+    else {
+      setTimeout(() => {
+        if (q.given != null || !card.isConnected) return;
+        tipBtn.style.display = "";
+        requestAnimationFrame(() => tipBtn.classList.add("show"));
+      }, 5000);
+      setTimeout(() => {
+        if (q.given != null || !card.isConnected) return;
+        skipBtn.style.display = "";
+        requestAnimationFrame(() => skipBtn.classList.add("show"));
+      }, SKIP_SEC * 1000);
+    }
+    card.append(tag, title, opts, tipBtn, skipBtn, tip, exp);
     box.appendChild(card);
   });
 }
@@ -687,8 +650,8 @@ function render(){
 function updateNextButton(){
   const last = game.turn >= game.turns.length - 1;
   const allDone = game.current.every(q => q.given != null);
-  if (last) { $("next").textContent = "🏆 Ergebnis anzeigen"; return; }
-  const nt = game.turns[game.turn + 1];
+  if (last && elapsed() >= game.dur * 60) { $("next").textContent = "🏆 Ergebnis anzeigen"; return; }
+  const nt = last ? {p: 0} : game.turns[game.turn + 1];
   $("next").textContent = game.single ? "Nächste Runde →" : (allDone ? `Weiter: ${game.players[nt.p].name} ist dran →` : "Weiter →");
 }
 
@@ -705,17 +668,22 @@ function showSource(){
 async function nextTurn(){
   if (loading) return;
   if (game.turn >= 0 && game.current.some(q => q.given == null)) {
-    $("err").textContent = "Beantworte erst alle Fragen.";
+    $("err").style.color = "";
+    $("err").textContent = "Beantworte erst alle Fragen (oder überspringe sie).";
     return;
   }
-  if (game.turn >= game.turns.length - 1) { finishGame(); return; }
+  if (game.turn >= game.turns.length - 1) {
+    if (elapsed() >= game.dur * 60) { finishGame(); return; }
+    game.players.forEach((_, p) => game.turns.push({p, n: 4}));
+    game.extra++;
+    game.extraNote = true;
+  }
   loading = true;
   $("err").textContent = "";
   $("next").disabled = true;
   $("source").textContent = "";
   game.turn++;
   const t = game.turns[game.turn];
-  game.left = BLOCK_SEC * 1000; game.tickFrom = null; game.clockDone = false;
   renderTurnHeader();
   const level = $("level").value;
   let result = null;
@@ -731,7 +699,6 @@ async function nextTurn(){
   if (t.n < qs.length) qs = shuffle(qs.slice()).slice(0, t.n).sort((a, b) => CATS.findIndex(c => c.key === a.thema) - CATS.findIndex(c => c.key === b.thema));
   qs.forEach(q => q.given = null);
   game.current = qs;
-  game.left = BLOCK_SEC * 1000; game.tickFrom = null; game.clockDone = false;
   game.waiting = !game.single;
   game.src = result.src; game.why = result.why || "";
   if (result.src === "ai") recent = recent.concat(qs.map(q => ({f: q.frage, k: q.thema}))).slice(-MAX_RECENT);
@@ -745,12 +712,15 @@ async function nextTurn(){
   loading = false;
   $("next").disabled = false;
   updateNextButton();
-  if (!game.waiting) startClock();
-  if (game.turn < game.turns.length - 1) startPrefetch();
+  if (game.extraNote) {
+    game.extraNote = false;
+    $("err").textContent = `⏩ Noch keine ${game.dur} Minuten gespielt – ${game.single ? "es gibt" : "jeder bekommt"} eine weitere Fragerunde.`;
+    $("err").style.color = "var(--accent)";
+  } else $("err").style.color = "";
+  startPrefetch();
 }
 
 function finishGame(){
-  clearInterval(clockTimer);
   if (game.runningSince) { game.elapsed = elapsed(); game.runningSince = null; }
   game.finished = true;
   saveGame();
@@ -859,15 +829,11 @@ $("resume").onclick = () => {
   showView("game");
   if (game.turn < 0 || !game.current.length) { game.turn = Math.max(-1, game.turn - (game.current.length ? 0 : 1)); nextTurn(); return; }
   renderTurnHeader(); render(); showSource(); updateNextButton();
-  if (!game.waiting && !game.clockDone) startClock();
 };
 document.addEventListener("visibilitychange", () => {
   if (!game || game.finished || $("game").hidden) return;
-  if (document.hidden) { game.elapsed = elapsed(); game.runningSince = null; pauseClock(); }
-  else {
-    if (!game.runningSince) game.runningSince = Date.now();
-    if (!game.waiting && !game.clockDone && !game.tickFrom && game.current.length) startClock();
-  }
+  if (document.hidden) { game.elapsed = elapsed(); game.runningSince = null; }
+  else if (!game.runningSince) game.runningSince = Date.now();
   saveGame();
 });
 function renderDashboard(){
@@ -928,12 +894,8 @@ function renderDashboard(){
 
 $("endgame").onclick = () => {
   if (loading || !game) return;
-  pauseClock();
   if (!game.players.some(p => p.total)) { game = null; store.del("wq_game"); showView("setup"); return; }
-  if (!confirm("Spiel jetzt beenden und Ergebnis anzeigen?")) {
-    if (!game.waiting && !game.clockDone && game.current.length) startClock();
-    return;
-  }
+  if (!confirm("Spiel jetzt beenden und Ergebnis anzeigen?")) return;
   finishGame();
 };
 
@@ -959,7 +921,6 @@ renderDashboard();
 store.del("wq_state");
 if (game && !game.finished) {
   game.elapsed = game.elapsed || 0; game.runningSince = null;
-  if (game.tickFrom) { game.left = blockLeft(); game.tickFrom = null; }
   saveGame();
 }
 showView("setup");
