@@ -1,23 +1,28 @@
 # Wissensquiz
 
-Ein Quiz zum Verbessern des Allgemeinwissens. Jede Runde erzeugt eine KI vier neue Multiple-Choice-Fragen:
+Ein Quiz zum Verbessern des Allgemeinwissens. Jede Runde bringt vier Multiple-Choice-Fragen:
 
 - 🌍 Allgemeinwissen
 - 🔬 Naturwissenschaft
 - 📜 Geschichte
 - 🧮 Alltagsmathematik
 
-## Nutzung
+**App öffnen:** https://thecrip1234567-blip.github.io/Wissensquiz/
 
-1. `index.html` herunterladen und im Browser öffnen (Handy oder PC).
-2. Schwierigkeit wählen und auf **Erste Runde starten** tippen.
-3. Alle vier Fragen beantworten, dann **Nächste Runde**.
+## Auf den iPhone-Home-Bildschirm
 
-Punkte und zuletzt gestellte Fragen werden im Browser gespeichert, damit sich Fragen nicht wiederholen.
+1. Link in **Safari** öffnen
+2. Unten auf **Teilen** tippen (Quadrat mit Pfeil)
+3. **Zum Home-Bildschirm** wählen
 
-## Technik
+## KI-Fragen (kostenlos)
 
-- Eine einzige Datei (`index.html`), keine Installation nötig.
-- Die Fragen kommen kostenlos und ohne API-Schlüssel von [Pollinations.ai](https://pollinations.ai).
-- **Funktioniert nur mit Internetverbindung.**
-- KI-Fragen können in seltenen Fällen fehlerhaft sein.
+Für endlos neue Fragen nutzt die App Google Gemini:
+
+1. Auf [aistudio.google.com/apikey](https://aistudio.google.com/apikey) mit dem Google-Konto anmelden
+2. **API-Schlüssel erstellen** und kopieren
+3. In der App unter **KI einrichten** einfügen und speichern
+
+Der Schlüssel wird nur im Browser des Geräts gespeichert, nicht im Code.
+
+Ohne Schlüssel, ohne Internet oder wenn die KI nicht erreichbar ist, kommen die Fragen aus dem eingebauten Katalog (`fragen.js`, 120 Fragen).

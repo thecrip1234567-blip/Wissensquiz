@@ -3,7 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Wissensquiz – KI-Fragen</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Wissensquiz">
+<title>Wissensquiz</title>
 <style>
 :root{--bg:#f6f5f2;--card:#fff;--text:#1f1f1d;--muted:#6b6a66;--border:#e4e2dc;--accent:#185FA5;--ok-bg:#EAF3DE;--ok:#27500A;--bad-bg:#FCEBEB;--bad:#791F1F}
 @media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1f1f1e;--text:#ecebe6;--muted:#a3a29d;--border:#33332f;--accent:#85B7EB;--ok-bg:#173404;--ok:#C0DD97;--bad-bg:#501313;--bad:#F7C1C1}}
@@ -11,11 +13,12 @@
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
 main{max-width:720px;margin:0 auto;padding:20px 16px 40px}
 h1{font-size:24px;font-weight:600;margin:0 0 4px}
-.sub{color:var(--muted);font-size:14px;margin:0 0 20px}
+.sub{color:var(--muted);font-size:14px;margin:0 0 16px}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:16px;font-size:14px;color:var(--muted)}
-select,button{font:inherit;font-size:15px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);padding:10px 14px;cursor:pointer}
-button:hover{border-color:var(--muted)}
+select,button,input{font:inherit;font-size:15px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);padding:10px 14px}
+button{cursor:pointer}
 button:disabled{opacity:.6;cursor:default}
+input{width:100%}
 .primary{background:var(--accent);color:#fff;border-color:var(--accent)}
 @media (prefers-color-scheme:dark){.primary{color:#0b0b0b}}
 .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:12px}
@@ -28,16 +31,40 @@ button:disabled{opacity:.6;cursor:default}
 .exp{font-size:14px;color:var(--muted);margin:10px 0 0}
 .actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .err{color:var(--bad);font-size:14px}
+.note{font-size:13px;color:var(--muted);margin:0 0 10px}
 .loading{text-align:center;padding:40px 10px;color:var(--muted)}
-.spin{width:28px;height:28px;border:3px solid var(--border);border-top-color:var(--accent);border-radius:50%;margin:0 auto 12px;animation:s 0.9s linear infinite}
+.spin{width:28px;height:28px;border:3px solid var(--border);border-top-color:var(--accent);border-radius:50%;margin:0 auto 12px;animation:s .9s linear infinite}
 @keyframes s{to{transform:rotate(360deg)}}
+details{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px 16px;margin-bottom:16px}
+summary{cursor:pointer;font-size:15px}
+details ol{padding-left:20px;font-size:14px;color:var(--muted);margin:10px 0}
+details a{color:var(--accent)}
+.row{display:flex;gap:8px;margin-top:8px}
+.row input{flex:1}
+#keymsg{font-size:13px;margin-top:8px}
 footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
 </style>
 </head>
 <body>
 <main>
   <h1>Wissensquiz</h1>
-  <p class="sub">Jede Runde: 4 neue KI-Fragen zu Allgemeinwissen, Naturwissenschaft, Geschichte und Alltagsmathematik. Benötigt Internet.</p>
+  <p class="sub">Jede Runde: 4 Fragen zu Allgemeinwissen, Naturwissenschaft, Geschichte und Alltagsmathematik.</p>
+
+  <details id="settings">
+    <summary id="keystate">KI einrichten (Google Gemini, kostenlos)</summary>
+    <ol>
+      <li>Öffne <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> und melde dich mit deinem Google-Konto an.</li>
+      <li>Tippe auf <b>API-Schlüssel erstellen</b> (Create API key) und kopiere ihn.</li>
+      <li>Füge ihn hier ein und tippe auf <b>Speichern</b>.</li>
+    </ol>
+    <div class="row">
+      <input id="key" type="password" placeholder="API-Schlüssel einfügen" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="savekey">Speichern</button>
+    </div>
+    <div class="row"><button id="delkey">Schlüssel löschen</button></div>
+    <div id="keymsg"></div>
+    <p class="note" style="margin-top:10px">Der Schlüssel bleibt nur auf diesem Gerät gespeichert. Ohne Schlüssel kommen die Fragen aus dem eingebauten Fragenkatalog.</p>
+  </details>
 
   <div class="bar">
     <label>Schwierigkeit
@@ -50,6 +77,7 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <span id="stats">Runde 0 · Punkte 0 / 0</span>
   </div>
 
+  <p id="source" class="note"></p>
   <div id="quiz"></div>
 
   <div class="actions">
@@ -58,9 +86,10 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <span id="err" class="err" role="alert"></span>
   </div>
 
-  <footer>Fragen werden von einer KI erzeugt (Pollinations.ai) und können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
+<script src="fragen.js"></script>
 <script>
 const CATS = [
   {key:"Allgemeinwissen", icon:"🌍"},
@@ -71,80 +100,151 @@ const CATS = [
 const $ = id => document.getElementById(id);
 const store = {
   get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
-  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} },
+  del(k){ try{ localStorage.removeItem(k); }catch(e){} }
 };
 
 let state = store.get("wq_state", {round:0, score:0, total:0});
 let recent = store.get("wq_recent", []);
+let used = store.get("wq_used", {});
 let current = [];
 let answered = 0;
 let loading = false;
+let prefetch = null;
+
+const API = "https://generativelanguage.googleapis.com/v1beta/";
+const getKey = () => store.get("wq_key", "");
+
+function shuffle(a){
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+function shuffleAnswers(q){
+  const right = q.antworten[q.richtig];
+  q.antworten = shuffle(q.antworten.slice());
+  q.richtig = q.antworten.indexOf(right);
+  return q;
+}
 
 function updateStats(){
   $("stats").textContent = `Runde ${state.round} · Punkte ${state.score} / ${state.total}`;
 }
+function updateKeyState(){
+  $("keystate").textContent = getKey() ? "✅ KI aktiv (Google Gemini) – Einstellungen" : "KI einrichten (Google Gemini, kostenlos)";
+}
+
+/* ---------- Gemini ---------- */
+async function apiErr(res){
+  let msg = "HTTP " + res.status;
+  try { const d = await res.json(); if (d.error && d.error.message) msg = d.error.message; } catch (e) {}
+  if (res.status === 400 && /API key/i.test(msg)) msg = "API-Schlüssel ungültig";
+  if (res.status === 403) msg = "API-Schlüssel nicht berechtigt";
+  if (res.status === 429) msg = "Tageslimit erreicht, später wieder";
+  return new Error(msg);
+}
+
+async function resolveModel(key){
+  const cached = store.get("wq_model", "");
+  if (cached) return cached;
+  const res = await fetch(API + "models?pageSize=200", {headers: {"x-goog-api-key": key}});
+  if (!res.ok) throw await apiErr(res);
+  const data = await res.json();
+  const names = (data.models || [])
+    .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
+    .map(m => m.name.replace("models/", ""));
+  const bad = /(lite|tts|image|audio|live|embed|preview|exp|thinking|robotics|banana|veo|imagen|learnlm|gemma)/i;
+  let pick = names.find(n => n === "gemini-flash-latest")
+    || names.filter(n => /^gemini-[\d.]+-flash$/.test(n)).sort((a, b) => parseFloat(b.split("-")[1]) - parseFloat(a.split("-")[1]))[0]
+    || names.find(n => /flash/.test(n) && !bad.test(n))
+    || names.find(n => /^gemini/.test(n) && !bad.test(n));
+  if (!pick) throw new Error("Kein passendes Gemini-Modell gefunden");
+  store.set("wq_model", pick);
+  return pick;
+}
 
 function buildPrompt(level){
-  const avoid = recent.slice(-12).map(q => "- " + q).join("\n");
+  const avoid = recent.slice(-30).map(q => "- " + q).join("\n");
   return `Erstelle genau 4 Multiple-Choice-Quizfragen auf Deutsch, Schwierigkeit: ${level}.
 Je eine Frage zu diesen Themen, in dieser Reihenfolge: Allgemeinwissen, Naturwissenschaft, Geschichte, Alltagsmathematik (eine kurze Rechenaufgabe aus dem Alltag, z. B. Einkaufen, Prozente, Zeit, Verbrauch).
 Regeln:
 - Jede Frage hat genau 4 Antwortmöglichkeiten, genau eine ist richtig.
-- Nur gesicherte, eindeutig überprüfbare Fakten. Keine Fragen zu aktuellen Ereignissen.
-- Die Position der richtigen Antwort soll zufällig variieren.
+- Nur gesicherte, eindeutig überprüfbare Fakten. Keine Fragen zu aktuellen Ereignissen, Politik oder Personen der Gegenwart.
+- Prüfe bei Mathe das Ergebnis doppelt.
 - Kurze Erklärung (1 Satz), warum die Antwort stimmt. Bei Mathe den Rechenweg.
 ${avoid ? "Stelle KEINE dieser bereits gestellten Fragen erneut:\n" + avoid : ""}
-Antworte NUR mit JSON in genau diesem Format, ohne weiteren Text:
+Antworte nur mit json in genau diesem Format:
 {"fragen":[{"thema":"Allgemeinwissen","frage":"...","antworten":["A","B","C","D"],"richtig":0,"erklaerung":"..."}]}
 "richtig" ist der Index (0-3) der richtigen Antwort.`;
 }
 
 function extractJSON(text){
-  if (typeof text !== "string") return text;
   const start = text.indexOf("{"), end = text.lastIndexOf("}");
-  if (start < 0 || end < 0) throw new Error("Keine JSON-Antwort");
+  if (start < 0 || end < 0) throw new Error("Antwort der KI unlesbar");
   return JSON.parse(text.slice(start, end + 1));
 }
 
 function validate(data){
   const list = data && (data.fragen || data.questions);
-  if (!Array.isArray(list) || list.length < 4) throw new Error("Zu wenige Fragen");
+  if (!Array.isArray(list) || list.length < 4) throw new Error("KI lieferte zu wenige Fragen");
   return list.slice(0, 4).map((q, i) => {
     const answers = q.antworten || q.answers;
     const idx = Number(q.richtig ?? q.correct);
-    if (!q.frage || !Array.isArray(answers) || answers.length !== 4 || !(idx >= 0 && idx <= 3)) throw new Error("Ungültiges Format");
-    return {thema: CATS[i].key, icon: CATS[i].icon, frage: String(q.frage), antworten: answers.map(String), richtig: idx, erklaerung: String(q.erklaerung || q.explanation || "")};
+    if (!q.frage || !Array.isArray(answers) || answers.length !== 4 || !(idx >= 0 && idx <= 3)) throw new Error("KI-Antwort im falschen Format");
+    return shuffleAnswers({thema: CATS[i].key, icon: CATS[i].icon, frage: String(q.frage), antworten: answers.map(String), richtig: idx, erklaerung: String(q.erklaerung || q.explanation || "")});
   });
 }
 
-const GAP = 47000;
-let lastCall = Number(store.get("wq_lastcall", 0)) || 0;
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-async function fetchOnce(level){
-  const wait = lastCall + GAP - Date.now();
-  if (wait > 0) await sleep(wait);
-  lastCall = Date.now();
-  store.set("wq_lastcall", lastCall);
-  const url = "https://text.pollinations.ai/" + encodeURIComponent(buildPrompt(level))
-    + "?seed=" + Math.floor(Math.random() * 1e9);
-  const res = await fetch(url);
-  if (!res.ok) throw new Error("HTTP " + res.status);
-  return validate(extractJSON(await res.text()));
-}
-
-async function fetchQuestions(level){
-  let err;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try { return await fetchOnce(level); } catch (e) { err = e; }
+async function fetchAI(level, key){
+  let model = await resolveModel(key);
+  const body = JSON.stringify({
+    contents: [{role: "user", parts: [{text: buildPrompt(level)}]}],
+    generationConfig: {responseMimeType: "application/json", temperature: 1}
+  });
+  let res = await fetch(API + "models/" + model + ":generateContent", {
+    method: "POST", headers: {"Content-Type": "application/json", "x-goog-api-key": key}, body
+  });
+  if (res.status === 404) {
+    store.del("wq_model");
+    model = await resolveModel(key);
+    res = await fetch(API + "models/" + model + ":generateContent", {
+      method: "POST", headers: {"Content-Type": "application/json", "x-goog-api-key": key}, body
+    });
   }
-  throw err;
+  if (!res.ok) throw await apiErr(res);
+  const data = await res.json();
+  const text = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+  return validate(extractJSON(text));
 }
 
-let prefetch = null;
+/* ---------- Fragenkatalog ---------- */
+function fromCatalog(){
+  return CATS.map(c => {
+    const list = FRAGENKATALOG[c.key];
+    let u = used[c.key] || [];
+    if (u.length >= list.length) u = [];
+    const free = list.map((_, i) => i).filter(i => !u.includes(i));
+    const idx = free[Math.floor(Math.random() * free.length)];
+    u.push(idx);
+    used[c.key] = u;
+    const [frage, antworten, erklaerung] = list[idx];
+    return shuffleAnswers({thema: c.key, icon: c.icon, frage, antworten: antworten.slice(), richtig: 0, erklaerung});
+  });
+}
+
+/* ---------- Runde laden ---------- */
+async function loadRound(level){
+  const key = getKey();
+  if (key && navigator.onLine) {
+    try { return {q: await fetchAI(level, key), src: "ai"}; }
+    catch (e) { return {q: fromCatalog(), src: "fallback", why: e.message}; }
+  }
+  return {q: fromCatalog(), src: key ? "offline" : "catalog"};
+}
+
 function startPrefetch(){
+  if (!getKey()) { prefetch = null; return; }
   const level = $("level").value;
-  const p = fetchQuestions(level).then(q => ({level, q}));
+  const p = fetchAI(level, getKey()).then(q => ({level, q}));
   p.catch(() => {});
   prefetch = p;
 }
@@ -195,45 +295,65 @@ async function nextRound(){
     $("err").textContent = "Beantworte erst alle vier Fragen.";
     return;
   }
-  if (!navigator.onLine) {
-    $("err").textContent = "Keine Internetverbindung. Die App braucht Internet für neue Fragen.";
-    return;
-  }
   loading = true;
   $("err").textContent = "";
   $("next").disabled = true;
-  $("quiz").innerHTML = '<div class="loading"><div class="spin"></div>KI erstellt neue Fragen …<br><small id="wait"></small></div>';
+  $("source").textContent = "";
   const level = $("level").value;
-  const timer = setInterval(() => {
-    const s = Math.ceil((lastCall + GAP - Date.now()) / 1000);
-    const w = $("wait");
-    if (w) w.textContent = s > 0 ? `Kostenloser Dienst: noch ca. ${s} Sek. Wartezeit` : "";
-  }, 500);
-  try {
-    let result = null;
-    if (prefetch) {
-      const p = prefetch; prefetch = null;
-      try { const r = await p; if (r.level === level) result = r.q; } catch (e) {}
-    }
-    current = result || await fetchQuestions(level);
-    recent = recent.concat(current.map(q => q.frage)).slice(-60);
-    store.set("wq_recent", recent);
-    state.round++;
-    store.set("wq_state", state);
-    updateStats();
-    render();
-    startPrefetch();
-  } catch (e) {
-    current = [];
-    $("quiz").innerHTML = "";
-    $("err").textContent = "Fragen konnten nicht geladen werden (" + (e && e.message || "Fehler") + "). Bitte gleich nochmal versuchen.";
+  let result = null;
+  if (prefetch) {
+    const p = prefetch; prefetch = null;
+    try { const r = await p; if (r.level === level) result = {q: r.q, src: "ai"}; } catch (e) {}
   }
-  clearInterval(timer);
+  if (!result) {
+    if (getKey()) $("quiz").innerHTML = '<div class="loading"><div class="spin"></div>KI erstellt neue Fragen …</div>';
+    result = await loadRound(level);
+  }
+  current = result.q;
+  if (result.src === "ai") recent = recent.concat(current.map(q => q.frage)).slice(-60);
+  store.set("wq_recent", recent);
+  store.set("wq_used", used);
+  state.round++;
+  store.set("wq_state", state);
+  updateStats();
+  render();
+  const src = {
+    ai: "🤖 Neue KI-Fragen von Google Gemini",
+    catalog: "📚 Fragen aus dem eingebauten Katalog. Für endlos neue KI-Fragen oben die KI einrichten.",
+    offline: "📚 Kein Internet: Fragen aus dem eingebauten Katalog",
+    fallback: "📚 KI gerade nicht erreichbar (" + (result.why || "Fehler") + "), Fragen aus dem Katalog"
+  };
+  $("source").textContent = src[result.src];
   loading = false;
   $("next").disabled = false;
   $("next").textContent = "Nächste Runde →";
+  startPrefetch();
 }
 
+$("savekey").onclick = async () => {
+  const k = $("key").value.trim();
+  const msg = $("keymsg");
+  if (!k) { msg.style.color = "var(--bad)"; msg.textContent = "Bitte zuerst einen Schlüssel einfügen."; return; }
+  msg.style.color = "var(--muted)"; msg.textContent = "Prüfe Schlüssel …";
+  store.del("wq_model");
+  try {
+    const model = await resolveModel(k);
+    store.set("wq_key", k);
+    $("key").value = "";
+    msg.style.color = "var(--ok)"; msg.textContent = "Gespeichert. KI aktiv (" + model + ").";
+    prefetch = null;
+    updateKeyState();
+  } catch (e) {
+    msg.style.color = "var(--bad)"; msg.textContent = "Schlüssel funktioniert nicht: " + e.message;
+  }
+};
+$("key").oninput = () => { $("keymsg").textContent = ""; };
+$("delkey").onclick = () => {
+  store.del("wq_key"); store.del("wq_model"); prefetch = null;
+  $("keymsg").style.color = "var(--muted)"; $("keymsg").textContent = "Schlüssel gelöscht.";
+  updateKeyState();
+};
+$("level").onchange = () => { prefetch = null; };
 $("next").onclick = nextRound;
 $("reset").onclick = () => {
   state = {round:0, score:0, total:0};
@@ -241,6 +361,8 @@ $("reset").onclick = () => {
   updateStats();
 };
 updateStats();
+updateKeyState();
+if (!getKey()) $("settings").open = true;
 </script>
 </body>
 </html>
