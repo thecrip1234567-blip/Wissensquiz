@@ -55,6 +55,10 @@ details a{color:var(--accent)}
 .pill.weak{background:var(--bad-bg);color:var(--bad)}
 .summary{text-align:center;padding:24px 16px}
 .summary .big{font-size:34px;font-weight:600;margin:6px 0}
+.tipbtn{margin-top:10px;font-size:13px;padding:6px 12px;opacity:0;transition:opacity .4s}
+.tipbtn.show{opacity:1}
+.tip{display:none;margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px dashed var(--border);font-size:14px}
+.tip.open{display:block}
 footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
 </style>
 </head>
@@ -109,12 +113,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <span id="err" class="err" role="alert"></span>
   </div>
 
-  <footer>Version 10 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 11 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=10"></script>
+<script src="fragen.js?v=11"></script>
 <script>
-const APP_VERSION = "10";
+const APP_VERSION = "11";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -236,9 +240,10 @@ Regeln:
 - Nur gesicherte, eindeutig überprüfbare Fakten. Keine Fragen zu aktuellen Ereignissen, Politik oder Personen der Gegenwart.
 - Prüfe bei Mathe das Ergebnis doppelt.
 - Kurze Erklärung (1 Satz), warum die Antwort stimmt. Bei Mathe den Rechenweg.
+- Ein kurzer Tipp (1 Satz), der beim Nachdenken hilft, die richtige Antwort aber NICHT verrät und nicht direkt nennt.
 ${avoid ? "Diese Fragen wurden schon gestellt. Stelle sie NICHT erneut und auch keine ähnlichen Fragen zum selben Fakt:\n" + avoid : ""}
 Antworte nur mit json in genau diesem Format:
-{"fragen":[{"thema":"Allgemeinwissen","frage":"...","antworten":["A","B","C","D"],"richtig":0,"erklaerung":"..."}]}
+{"fragen":[{"thema":"Allgemeinwissen","frage":"...","antworten":["A","B","C","D"],"richtig":0,"erklaerung":"...","tipp":"..."}]}
 "richtig" ist der Index (0-3) der richtigen Antwort.`;
 }
 
@@ -277,7 +282,7 @@ function normalize(q){
     else idx = answers.findIndex(a => a.trim().toLowerCase() === t.toLowerCase());
   }
   if (!(idx >= 0 && idx <= 3)) return null;
-  return {frage: String(frage), antworten: answers, richtig: idx, erklaerung: String(q.erklaerung || q.explanation || q.erklärung || "")};
+  return {frage: String(frage), antworten: answers, richtig: idx, erklaerung: String(q.erklaerung || q.explanation || q.erklärung || ""), tipp: String(q.tipp || q.tip || q.hinweis || q.hint || "")};
 }
 
 function validate(data){
@@ -390,13 +395,35 @@ function render(){
     opts.className = "opts";
     const exp = document.createElement("p");
     exp.className = "exp";
+    const tipBtn = document.createElement("button");
+    tipBtn.className = "tipbtn";
+    tipBtn.textContent = "💡 Tipp";
+    tipBtn.style.display = "none";
+    const tip = document.createElement("div");
+    tip.className = "tip";
+    let tipText = q.tipp && !q.tipp.toLowerCase().includes(String(q.antworten[q.richtig]).toLowerCase()) ? q.tipp : "";
+    if (!tipText) {
+      const wrong = shuffle(q.antworten.filter((_, j) => j !== q.richtig)).slice(0, 2);
+      tipText = `„${wrong[0]}“ und „${wrong[1]}“ kannst du ausschließen.`;
+    }
+    tip.textContent = "💡 " + tipText;
+    tipBtn.onclick = () => {
+      const open = tip.classList.toggle("open");
+      tipBtn.textContent = open ? "💡 Tipp ausblenden" : "💡 Tipp";
+    };
     let done = false;
+    setTimeout(() => {
+      if (done || !card.isConnected) return;
+      tipBtn.style.display = "";
+      requestAnimationFrame(() => tipBtn.classList.add("show"));
+    }, 5000);
     q.antworten.forEach((txt, i) => {
       const b = document.createElement("button");
       b.textContent = txt;
       b.onclick = () => {
         if (done) return;
         done = true;
+        tipBtn.style.display = "none";
         answered++;
         $("err").textContent = "";
         opts.children[q.richtig].classList.add("ok");
@@ -413,7 +440,7 @@ function render(){
       };
       opts.appendChild(b);
     });
-    card.append(tag, title, opts, exp);
+    card.append(tag, title, opts, tipBtn, tip, exp);
     box.appendChild(card);
   });
 }
