@@ -154,12 +154,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
 
   <div id="result" hidden></div>
 
-  <footer>Version 15 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 16 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=15"></script>
+<script src="fragen.js?v=16"></script>
 <script>
-const APP_VERSION = "15";
+const APP_VERSION = "16";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -419,6 +419,7 @@ const BLOCK_MIN = 1;                // Planungswert: ca. 1 Minute pro Fragerunde
 const DURATIONS = [5, 10, 15, 20, 25, 30];
 let setup = Object.assign({single: true, count: 2, dur: 10, names: []}, store.get("wq_setup", {}));
 let game = store.get("wq_game", null);
+if (game && game.planned == null) { game = null; try { localStorage.removeItem("wq_game"); } catch (e) {} }
 let timer = null;
 
 function planFor(players, dur){
