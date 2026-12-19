@@ -109,12 +109,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <span id="err" class="err" role="alert"></span>
   </div>
 
-  <footer>Version 9 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 10 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=9"></script>
+<script src="fragen.js?v=10"></script>
 <script>
-const APP_VERSION = "9";
+const APP_VERSION = "10";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -138,7 +138,21 @@ const store = {
 };
 
 let state = store.get("wq_state", {round:0, score:0, total:0});
-let recent = store.get("wq_recent", []);
+let recent = store.get("wq_recent", []).map(x => typeof x === "string" ? {f: x, k: ""} : x);
+const MAX_RECENT = 300;
+const norm = t => String(t).toLowerCase().replace(/[^a-z0-9äöüß ]/g, " ").replace(/\s+/g, " ").trim();
+const STOP = new Set("der die das ein eine einer eines einem einen und oder ist sind war wie viele welche welcher welches wer wann wo was in im am an auf zu von mit für bei aus den dem des hat haben wird wurde man es sie er heißt nennt nennt man gibt ungefähr etwa".split(" "));
+const words = t => new Set(norm(t).split(" ").filter(w => (w.length > 2 || /\d/.test(w)) && !STOP.has(w)).map(w => w.slice(0, 6)));
+function isRepeat(frage){
+  const n = norm(frage), w = words(frage);
+  return recent.some(r => {
+    if (norm(r.f) === n) return true;
+    const rw = words(r.f);
+    if (!w.size || !rw.size) return false;
+    let common = 0; w.forEach(x => { if (rw.has(x)) common++; });
+    return common / Math.min(w.size, rw.size) >= 0.8 && Math.abs(w.size - rw.size) <= 2;
+  });
+}
 let used = store.get("wq_used", {});
 let stats = store.get("wq_stats", {});
 let current = [];
@@ -210,15 +224,19 @@ async function resolveModel(key){
 }
 
 function buildPrompt(level){
-  const avoid = recent.slice(-30).map(q => "- " + q).join("\n");
-  return `Erstelle genau 4 Multiple-Choice-Quizfragen auf Deutsch, Schwierigkeit: ${level}.
-Je eine Frage zu diesen Themen, in dieser Reihenfolge: Allgemeinwissen, Naturwissenschaft, Geschichte, Alltagsmathematik (eine kurze Rechenaufgabe aus dem Alltag, z. B. Einkaufen, Prozente, Zeit, Verbrauch).
+  const avoid = CATS.map(c => {
+    const list = recent.filter(r => r.k === c.key).slice(-25).map(r => "- " + r.f);
+    return list.length ? c.key + ":\n" + list.join("\n") : "";
+  }).filter(Boolean).join("\n");
+  return `Erstelle genau 8 Multiple-Choice-Quizfragen auf Deutsch, Schwierigkeit: ${level}.
+Je ZWEI verschiedene Fragen zu diesen Themen, in dieser Reihenfolge: Allgemeinwissen, Naturwissenschaft, Geschichte, Alltagsmathematik (eine kurze Rechenaufgabe aus dem Alltag, z. B. Einkaufen, Prozente, Zeit, Verbrauch).
+Wähle abwechslungsreiche, nicht naheliegende Themen innerhalb jeder Kategorie.
 Regeln:
 - Jede Frage hat genau 4 Antwortmöglichkeiten, genau eine ist richtig.
 - Nur gesicherte, eindeutig überprüfbare Fakten. Keine Fragen zu aktuellen Ereignissen, Politik oder Personen der Gegenwart.
 - Prüfe bei Mathe das Ergebnis doppelt.
 - Kurze Erklärung (1 Satz), warum die Antwort stimmt. Bei Mathe den Rechenweg.
-${avoid ? "Stelle KEINE dieser bereits gestellten Fragen erneut:\n" + avoid : ""}
+${avoid ? "Diese Fragen wurden schon gestellt. Stelle sie NICHT erneut und auch keine ähnlichen Fragen zum selben Fakt:\n" + avoid : ""}
 Antworte nur mit json in genau diesem Format:
 {"fragen":[{"thema":"Allgemeinwissen","frage":"...","antworten":["A","B","C","D"],"richtig":0,"erklaerung":"..."}]}
 "richtig" ist der Index (0-3) der richtigen Antwort.`;
@@ -265,12 +283,22 @@ function normalize(q){
 function validate(data){
   const list = findList(data);
   if (!list) throw new Error("KI-Antwort ohne Fragen");
-  const good = list.map(normalize).filter(Boolean).slice(0, 4);
-  if (good.length < 2) throw new Error("KI-Antwort im falschen Format");
+  const byCat = {};
+  CATS.forEach(c => byCat[c.key] = []);
+  list.forEach((raw, i) => {
+    const q = normalize(raw);
+    if (!q) return;
+    let cat = CATS.find(c => raw && typeof raw.thema === "string" && norm(raw.thema).startsWith(norm(c.key).slice(0, 6)));
+    if (!cat) cat = CATS[list.length >= 8 ? Math.min(3, Math.floor(i / 2)) : i % 4];
+    byCat[cat.key].push(q);
+  });
+  const found = CATS.filter(c => byCat[c.key].length).length;
+  if (found < 2) throw new Error("KI-Antwort im falschen Format");
   const backup = fromCatalog();
   return CATS.map((c, i) => {
-    const q = good[i];
-    if (!q) return backup[i];
+    const cand = byCat[c.key];
+    if (!cand.length) return backup[i];
+    const q = cand.find(x => !isRepeat(x.frage)) || cand[0];
     return shuffleAnswers({thema: c.key, icon: c.icon, ...q});
   });
 }
@@ -411,7 +439,7 @@ async function nextRound(){
     result = await loadRound(level);
   }
   current = result.q;
-  if (result.src === "ai") recent = recent.concat(current.map(q => q.frage)).slice(-60);
+  if (result.src === "ai") recent = recent.concat(current.map(q => ({f: q.frage, k: q.thema}))).slice(-MAX_RECENT);
   store.set("wq_recent", recent);
   store.set("wq_used", used);
   state.round++;
