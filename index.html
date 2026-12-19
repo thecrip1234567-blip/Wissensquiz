@@ -44,6 +44,17 @@ details a{color:var(--accent)}
 #keymsg{font-size:13px;margin-top:8px}
 .zoom{display:inline-flex;align-items:center;gap:6px}
 .zoom button{padding:6px 12px;font-size:14px}
+.dash h3{font-size:15px;font-weight:600;margin:12px 0 6px}
+.drow{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;font-size:14px;margin:10px 0}
+.drow .dbar{grid-column:1 / -1;order:3}
+.dbar{height:10px;background:var(--bg);border-radius:6px;overflow:hidden}
+.dbar span{display:block;height:100%;background:var(--accent);border-radius:6px}
+.dval{text-align:right;color:var(--muted);font-size:13px}
+.pill{display:inline-block;font-size:13px;padding:4px 10px;border-radius:8px;margin:4px 6px 0 0}
+.pill.good{background:var(--ok-bg);color:var(--ok)}
+.pill.weak{background:var(--bad-bg);color:var(--bad)}
+.summary{text-align:center;padding:24px 16px}
+.summary .big{font-size:34px;font-weight:600;margin:6px 0}
 footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
 </style>
 </head>
@@ -68,6 +79,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <p class="note" style="margin-top:10px">Der Schlüssel bleibt nur auf diesem Gerät gespeichert. Ohne Schlüssel kommen die Fragen aus dem eingebauten Fragenkatalog.</p>
   </details>
 
+  <details id="dashboard" class="dash">
+    <summary>📊 Deine Statistik</summary>
+    <div id="dashbody"></div>
+    <div class="row"><button id="resetstats">Statistik zurücksetzen</button></div>
+  </details>
+
   <div class="bar">
     <label>Schwierigkeit
       <select id="level">
@@ -88,16 +105,16 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
 
   <div class="actions">
     <button id="next" class="primary">Erste Runde starten</button>
-    <button id="reset">Punkte zurücksetzen</button>
+    <button id="endgame">Runde beenden</button>
     <span id="err" class="err" role="alert"></span>
   </div>
 
-  <footer>Version 8 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 9 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=8"></script>
+<script src="fragen.js?v=9"></script>
 <script>
-const APP_VERSION = "8";
+const APP_VERSION = "9";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -123,6 +140,7 @@ const store = {
 let state = store.get("wq_state", {round:0, score:0, total:0});
 let recent = store.get("wq_recent", []);
 let used = store.get("wq_used", {});
+let stats = store.get("wq_stats", {});
 let current = [];
 let answered = 0;
 let loading = false;
@@ -355,6 +373,11 @@ function render(){
         $("err").textContent = "";
         opts.children[q.richtig].classList.add("ok");
         state.total++;
+        const st = stats[q.thema] || (stats[q.thema] = {r: 0, t: 0});
+        st.t++;
+        if (i === q.richtig) st.r++;
+        store.set("wq_stats", stats);
+        renderDashboard();
         if (i === q.richtig) { state.score++; exp.textContent = "✅ Richtig! " + q.erklaerung; }
         else { b.classList.add("bad"); exp.textContent = "❌ Leider falsch. " + q.erklaerung; }
         store.set("wq_state", state);
@@ -395,6 +418,7 @@ async function nextRound(){
   store.set("wq_state", state);
   updateStats();
   render();
+  window.scrollTo({top: 0, behavior: "smooth"});
   const src = {
     ai: "🤖 Neue KI-Fragen von Google Gemini",
     catalog: "📚 Fragen aus dem eingebauten Katalog. Für endlos neue KI-Fragen oben die KI einrichten.",
@@ -450,10 +474,92 @@ $("delkey").onclick = () => {
 };
 $("level").onchange = () => { prefetch = null; };
 $("next").onclick = nextRound;
-$("reset").onclick = () => {
-  state = {round:0, score:0, total:0};
+function renderDashboard(){
+  const box = $("dashbody");
+  box.innerHTML = "";
+  const rows = CATS.map(c => {
+    const st = stats[c.key] || {r: 0, t: 0};
+    return {c, r: st.r, t: st.t, p: st.t ? st.r / st.t : null};
+  });
+  const total = rows.reduce((a, x) => a + x.t, 0);
+  const right = rows.reduce((a, x) => a + x.r, 0);
+  const head = document.createElement("p");
+  head.className = "note";
+  head.style.marginTop = "10px";
+  if (!total) { head.textContent = "Noch keine Antworten. Spiel ein paar Runden, dann siehst du hier deine Stärken und Schwächen."; box.appendChild(head); return; }
+  head.textContent = `Insgesamt ${right} von ${total} richtig (${Math.round(right / total * 100)} %)`;
+  box.appendChild(head);
+  rows.forEach(x => {
+    const row = document.createElement("div");
+    row.className = "drow";
+    const name = document.createElement("span");
+    name.textContent = x.c.icon + " " + x.c.key;
+    const bar = document.createElement("div");
+    bar.className = "dbar";
+    const fill = document.createElement("span");
+    fill.style.width = (x.p === null ? 0 : Math.round(x.p * 100)) + "%";
+    bar.appendChild(fill);
+    const val = document.createElement("span");
+    val.className = "dval";
+    val.textContent = x.p === null ? "–" : `${Math.round(x.p * 100)} % (${x.r}/${x.t})`;
+    row.append(name, bar, val);
+    box.appendChild(row);
+  });
+  const played = rows.filter(x => x.t >= 1);
+  if (played.length >= 2) {
+    const sorted = played.slice().sort((a, b) => b.p - a.p || b.t - a.t);
+    const best = sorted[0], worst = sorted[sorted.length - 1];
+    const wrap = document.createElement("div");
+    if (best.p !== worst.p) {
+      const g = document.createElement("span"); g.className = "pill good";
+      g.textContent = "💪 Am stärksten: " + best.c.key;
+      const w = document.createElement("span"); w.className = "pill weak";
+      w.textContent = "📚 Am schwächsten: " + worst.c.key;
+      wrap.append(g, w);
+    } else {
+      const g = document.createElement("span"); g.className = "pill good";
+      g.textContent = "Alle gespielten Kategorien gleich stark";
+      wrap.append(g);
+    }
+    box.appendChild(wrap);
+  }
+  if (total < 20) {
+    const n = document.createElement("p"); n.className = "note"; n.style.marginTop = "8px";
+    n.textContent = "Nach ein paar Runden mehr wird die Auswertung aussagekräftiger.";
+    box.appendChild(n);
+  }
+}
+
+$("endgame").onclick = () => {
+  if (loading) return;
+  if (!state.round && !state.total) { $("err").textContent = "Es läuft noch kein Spiel."; return; }
+  const sc = state.score, tot = state.total, rd = state.round;
+  state = {round: 0, score: 0, total: 0};
   store.set("wq_state", state);
+  current = [];
+  answered = 0;
   updateStats();
+  $("err").textContent = "";
+  $("source").textContent = "";
+  const pct = tot ? Math.round(sc / tot * 100) : 0;
+  const msg = !tot ? "Keine Frage beantwortet." : pct >= 80 ? "Stark! 🎉" : pct >= 50 ? "Gut gemacht! 👍" : "Weiter üben, das wird! 💪";
+  $("quiz").innerHTML = "";
+  const card = document.createElement("div");
+  card.className = "card summary";
+  const t1 = document.createElement("div"); t1.className = "note"; t1.textContent = `Spiel beendet nach ${rd} ${rd === 1 ? "Runde" : "Runden"}`;
+  const t2 = document.createElement("div"); t2.className = "big"; t2.textContent = `${sc} / ${tot}`;
+  const t3 = document.createElement("div"); t3.textContent = (tot ? pct + " % richtig · " : "") + msg;
+  card.append(t1, t2, t3);
+  $("quiz").appendChild(card);
+  $("next").textContent = "Neues Spiel starten";
+  window.scrollTo({top: 0, behavior: "smooth"});
+};
+
+$("resetstats").onclick = () => {
+  if (!confirm("Statistik wirklich zurücksetzen? Das kann nicht rückgängig gemacht werden.")) return;
+  stats = {};
+  store.set("wq_stats", stats);
+  renderDashboard();
 };
 let zoom = Number(store.get("wq_zoom", 1)) || 1;
 function applyZoom(){
@@ -468,6 +574,8 @@ $("zoomin").onclick = () => { zoom += 0.1; applyZoom(); };
 applyZoom();
 updateStats();
 updateKeyState();
+renderDashboard();
+if (state.round) $("next").textContent = "Nächste Runde →";
 if (!getKey()) $("settings").open = true;
 </script>
 </body>
