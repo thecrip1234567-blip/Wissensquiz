@@ -117,32 +117,48 @@ function validate(data){
   });
 }
 
+const GAP = 47000;
+let lastCall = Number(store.get("wq_lastcall", 0)) || 0;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function fetchOnce(level){
+  const wait = lastCall + GAP - Date.now();
+  if (wait > 0) await sleep(wait);
+  lastCall = Date.now();
+  store.set("wq_lastcall", lastCall);
+  const res = await fetch("https://text.pollinations.ai/openai", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      model: "openai",
+      seed: Math.floor(Math.random() * 1e9),
+      messages: [
+        {role: "system", content: "Du bist ein sorgfältiger Quiz-Autor. Du antwortest ausschließlich mit gültigem json."},
+        {role: "user", content: buildPrompt(level)}
+      ]
+    })
+  });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const text = await res.text();
+  let content = text;
+  try { const d = JSON.parse(text); content = d.choices?.[0]?.message?.content ?? d; } catch (e) {}
+  return validate(extractJSON(content));
+}
+
 async function fetchQuestions(level){
-  const prompt = buildPrompt(level);
-  const seed = Math.floor(Math.random() * 1e9);
-  try {
-    const res = await fetch("https://text.pollinations.ai/openai", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({
-        model: "openai",
-        seed,
-        messages: [
-          {role: "system", content: "Du bist ein sorgfältiger Quiz-Autor. Du antwortest ausschließlich mit gültigem JSON."},
-          {role: "user", content: prompt}
-        ]
-      })
-    });
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    const data = await res.json();
-    const content = data.choices?.[0]?.message?.content ?? data;
-    return validate(extractJSON(content));
-  } catch (e) {
-    const url = "https://text.pollinations.ai/" + encodeURIComponent(prompt) + "?model=openai&json=true&seed=" + seed;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    return validate(extractJSON(await res.text()));
+  let err;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { return await fetchOnce(level); } catch (e) { err = e; }
   }
+  throw err;
+}
+
+let prefetch = null;
+function startPrefetch(){
+  const level = $("level").value;
+  const p = fetchQuestions(level).then(q => ({level, q}));
+  p.catch(() => {});
+  prefetch = p;
 }
 
 function render(){
@@ -198,26 +214,33 @@ async function nextRound(){
   loading = true;
   $("err").textContent = "";
   $("next").disabled = true;
-  $("quiz").innerHTML = '<div class="loading"><div class="spin"></div>KI erstellt neue Fragen …</div>';
-  let lastErr;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      current = await fetchQuestions($("level").value);
-      recent = recent.concat(current.map(q => q.frage)).slice(-60);
-      store.set("wq_recent", recent);
-      state.round++;
-      store.set("wq_state", state);
-      updateStats();
-      render();
-      lastErr = null;
-      break;
-    } catch (e) { lastErr = e; }
-  }
-  if (lastErr) {
+  $("quiz").innerHTML = '<div class="loading"><div class="spin"></div>KI erstellt neue Fragen …<br><small id="wait"></small></div>';
+  const level = $("level").value;
+  const timer = setInterval(() => {
+    const s = Math.ceil((lastCall + GAP - Date.now()) / 1000);
+    const w = $("wait");
+    if (w) w.textContent = s > 0 ? `Kostenloser Dienst: noch ca. ${s} Sek. Wartezeit` : "";
+  }, 500);
+  try {
+    let result = null;
+    if (prefetch) {
+      const p = prefetch; prefetch = null;
+      try { const r = await p; if (r.level === level) result = r.q; } catch (e) {}
+    }
+    current = result || await fetchQuestions(level);
+    recent = recent.concat(current.map(q => q.frage)).slice(-60);
+    store.set("wq_recent", recent);
+    state.round++;
+    store.set("wq_state", state);
+    updateStats();
+    render();
+    startPrefetch();
+  } catch (e) {
     current = [];
     $("quiz").innerHTML = "";
-    $("err").textContent = "Fragen konnten nicht geladen werden. Bitte nochmal versuchen.";
+    $("err").textContent = "Fragen konnten nicht geladen werden. Bitte gleich nochmal versuchen.";
   }
+  clearInterval(timer);
   loading = false;
   $("next").disabled = false;
   $("next").textContent = "Nächste Runde →";
