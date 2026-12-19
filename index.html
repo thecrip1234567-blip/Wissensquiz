@@ -59,13 +59,29 @@ details a{color:var(--accent)}
 .tipbtn.show{opacity:1}
 .tip{display:none;margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px dashed var(--border);font-size:14px}
 .tip.open{display:block}
+.setup h2{font-size:18px;font-weight:600;margin:0 0 12px}
+.check{display:flex;align-items:center;gap:10px;font-size:16px;margin-bottom:12px}
+.check input{width:22px;height:22px;padding:0}
+.lbl{font-size:14px;color:var(--muted);margin:14px 0 6px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{padding:8px 12px;font-size:14px}
+.seg button.sel{background:var(--accent);color:#fff;border-color:var(--accent)}
+@media (prefers-color-scheme:dark){.seg button.sel{color:#0b0b0b}}
+.names{display:grid;gap:8px;margin-top:8px}
+.plan{background:var(--bg);border-radius:10px;padding:10px 12px;font-size:14px;margin:14px 0}
+.turn{background:var(--card);border:2px solid var(--accent);border-radius:14px;padding:12px 16px;margin-bottom:12px;font-size:16px}
+.turn small{display:block;color:var(--muted);font-size:13px}
+.rank{display:grid;grid-template-columns:32px 1fr auto;gap:8px;align-items:center;text-align:left;padding:8px 4px;border-bottom:1px solid var(--border);font-size:15px}
+.rank:last-child{border-bottom:none}
+.rank.win{font-weight:600}
+[hidden]{display:none!important}
 footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
 </style>
 </head>
 <body>
 <main>
   <h1>Wissensquiz</h1>
-  <p class="sub">Jede Runde: 4 Fragen zu Allgemeinwissen, Naturwissenschaft, Geschichte und Alltagsmathematik.</p>
+  <p class="sub">Fragen zu Allgemeinwissen, Naturwissenschaft, Geschichte und Alltagsmathematik – allein oder mit mehreren.</p>
 
   <details id="settings">
     <summary id="keystate">KI einrichten (Google Gemini, kostenlos)</summary>
@@ -101,24 +117,47 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
       <button id="zoomout" aria-label="Kleiner">A−</button>
       <button id="zoomin" aria-label="Größer">A+</button>
     </span>
-    <span id="stats">Runde 0 · Punkte 0 / 0</span>
+    <span id="stats"></span>
   </div>
 
-  <p id="source" class="note"></p>
-  <div id="quiz"></div>
-
-  <div class="actions">
-    <button id="next" class="primary">Erste Runde starten</button>
-    <button id="endgame">Runde beenden</button>
-    <span id="err" class="err" role="alert"></span>
+  <div id="setup" class="card setup">
+    <h2>Neues Spiel</h2>
+    <label class="check"><input type="checkbox" id="single" checked> Einzelspieler</label>
+    <div id="multi" hidden>
+      <label>Anzahl Spieler
+        <select id="pcount"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select>
+      </label>
+      <div id="names" class="names"></div>
+    </div>
+    <div class="lbl">Spieldauer</div>
+    <div id="durations" class="seg"></div>
+    <div id="plan" class="plan"></div>
+    <div class="row">
+      <button id="start" class="primary">Spiel starten</button>
+      <button id="resume" hidden>Laufendes Spiel fortsetzen</button>
+    </div>
+    <div id="setuperr" class="err" style="margin-top:8px"></div>
   </div>
 
-  <footer>Version 11 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <div id="game" hidden>
+    <div id="turn" class="turn"></div>
+    <p id="source" class="note"></p>
+    <div id="quiz"></div>
+    <div class="actions">
+      <button id="next" class="primary">Weiter →</button>
+      <button id="endgame">Runde beenden</button>
+      <span id="err" class="err" role="alert"></span>
+    </div>
+  </div>
+
+  <div id="result" hidden></div>
+
+  <footer>Version 12 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=11"></script>
+<script src="fragen.js?v=12"></script>
 <script>
-const APP_VERSION = "11";
+const APP_VERSION = "12";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -141,7 +180,6 @@ const store = {
   del(k){ try{ localStorage.removeItem(k); }catch(e){} }
 };
 
-let state = store.get("wq_state", {round:0, score:0, total:0});
 let recent = store.get("wq_recent", []).map(x => typeof x === "string" ? {f: x, k: ""} : x);
 const MAX_RECENT = 300;
 const norm = t => String(t).toLowerCase().replace(/[^a-z0-9äöüß ]/g, " ").replace(/\s+/g, " ").trim();
@@ -159,8 +197,6 @@ function isRepeat(frage){
 }
 let used = store.get("wq_used", {});
 let stats = store.get("wq_stats", {});
-let current = [];
-let answered = 0;
 let loading = false;
 let prefetch = null;
 
@@ -178,9 +214,6 @@ function shuffleAnswers(q){
   return q;
 }
 
-function updateStats(){
-  $("stats").textContent = `Runde ${state.round} · Punkte ${state.score} / ${state.total}`;
-}
 function updateKeyState(){
   $("keystate").textContent = getKey() ? "✅ KI aktiv (Google Gemini) – Einstellungen" : "KI einrichten (Google Gemini, kostenlos)";
 }
@@ -378,11 +411,136 @@ function startPrefetch(){
   prefetch = p;
 }
 
+/* ---------- Spielablauf ---------- */
+const SEC_PER_Q = 60;               // Richtwert: ca. 1 Minute pro Frage inkl. Lesen der Erklärung
+const DURATIONS = [5, 10, 15, 20, 25, 30];
+let setup = Object.assign({single: true, count: 2, dur: 10, names: []}, store.get("wq_setup", {}));
+let game = store.get("wq_game", null);
+let timer = null;
+
+function planFor(players, dur){
+  const perPlayer = Math.max(4, Math.round(dur * 60 / SEC_PER_Q / players));
+  const totalQ = perPlayer * players;
+  return {perPlayer, totalQ, minutes: Math.round(totalQ * SEC_PER_Q / 60)};
+}
+function playerNames(){
+  if (setup.single) return ["Du"];
+  return Array.from({length: setup.count}, (_, i) => (setup.names[i] || "").trim() || "Spieler " + (i + 1));
+}
+const fmtTime = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+
+function renderSetup(){
+  $("single").checked = setup.single;
+  $("multi").hidden = setup.single;
+  $("pcount").value = String(setup.count);
+  const names = $("names");
+  names.innerHTML = "";
+  if (!setup.single) {
+    for (let i = 0; i < setup.count; i++) {
+      const inp = document.createElement("input");
+      inp.placeholder = "Name Spieler " + (i + 1);
+      inp.value = setup.names[i] || "";
+      inp.maxLength = 20;
+      inp.oninput = () => { setup.names[i] = inp.value; store.set("wq_setup", setup); $("setuperr").textContent = ""; };
+      names.appendChild(inp);
+    }
+  }
+  const seg = $("durations");
+  seg.innerHTML = "";
+  DURATIONS.forEach(d => {
+    const b = document.createElement("button");
+    b.textContent = d + " Min";
+    if (d === setup.dur) b.classList.add("sel");
+    b.onclick = () => { setup.dur = d; store.set("wq_setup", setup); renderSetup(); };
+    seg.appendChild(b);
+  });
+  const players = setup.single ? 1 : setup.count;
+  const p = planFor(players, setup.dur);
+  const extra = p.perPlayer % 4;
+  const sets = Math.floor(p.perPlayer / 4);
+  let txt = (setup.single ? "Du bekommst " : "Jeder Spieler bekommt ") + `<b>${p.perPlayer} Fragen</b>`;
+  txt += ` (alle 4 Themen ${sets === 1 ? "einmal" : sets + "-mal"}${extra ? ` + ${extra} Zusatzfrage${extra > 1 ? "n" : ""}` : ""}).`;
+  txt += `<br>Insgesamt ${p.totalQ} Fragen · geschätzte Spieldauer <b>ca. ${p.minutes} Minuten</b>`;
+  if (p.minutes > setup.dur + 3) txt += `<br><small>Jeder Spieler bekommt mindestens 4 Fragen, deshalb dauert es etwas länger.</small>`;
+  txt += `<br><small>Richtwert: ca. 1 Minute pro Frage inklusive Erklärung.</small>`;
+  $("plan").innerHTML = txt;
+  $("resume").hidden = !(game && !game.finished);
+}
+
+function buildTurns(players, perPlayer){
+  const turns = [];
+  const blocks = Math.ceil(perPlayer / 4);
+  for (let b = 0; b < blocks; b++) {
+    for (let p = 0; p < players; p++) turns.push({p, n: Math.min(4, perPlayer - b * 4)});
+  }
+  return turns;
+}
+
+function saveGame(){ store.set("wq_game", game); }
+
+function showView(v){
+  $("setup").hidden = v !== "setup";
+  $("game").hidden = v !== "game";
+  $("result").hidden = v !== "result";
+  if (v === "setup") renderSetup();
+  clearInterval(timer);
+  if (v === "game") { timer = setInterval(updateBar, 1000); }
+  updateBar();
+  window.scrollTo({top: 0, behavior: "smooth"});
+}
+
+function elapsed(){ return game ? (game.elapsed || 0) + (game.runningSince ? (Date.now() - game.runningSince) / 1000 : 0) : 0; }
+
+function updateBar(){
+  if (!game || game.finished || $("game").hidden) { $("stats").textContent = ""; return; }
+  const done = game.players.reduce((a, p) => a + p.total, 0);
+  $("stats").textContent = `⏱ ${fmtTime(elapsed())} / ca. ${game.minutes} Min · Frage ${Math.min(done + 1, game.totalQ)}/${game.totalQ}`;
+}
+
+function startGame(){
+  const names = playerNames();
+  const p = planFor(names.length, setup.dur);
+  game = {
+    single: setup.single,
+    players: names.map(n => ({name: n, score: 0, total: 0})),
+    perPlayer: p.perPlayer, totalQ: p.totalQ, minutes: p.minutes, dur: setup.dur,
+    turns: buildTurns(names.length, p.perPlayer),
+    turn: -1, current: [], src: "", why: "",
+    elapsed: 0, runningSince: Date.now(), finished: false
+  };
+  saveGame();
+  prefetch = null;
+  showView("game");
+  nextTurn();
+}
+
+function renderTurnHeader(){
+  const t = game.turns[game.turn];
+  const pl = game.players[t.p];
+  const box = $("turn");
+  box.innerHTML = "";
+  const b = document.createElement("div");
+  const s = document.createElement("small");
+  if (game.single) {
+    const blocks = game.turns.length;
+    b.textContent = `Runde ${game.turn + 1} von ${blocks}`;
+    s.textContent = `Punkte: ${pl.score} / ${pl.total}`;
+  } else {
+    b.textContent = `🎯 ${pl.name} ist dran`;
+    const round = Math.floor(game.turn / game.players.length) + 1;
+    const rounds = Math.ceil(game.turns.length / game.players.length);
+    s.textContent = `Runde ${round} von ${rounds} · ${pl.name}: ${pl.score} Punkte · ` +
+      game.players.filter(x => x !== pl).map(x => `${x.name}: ${x.score}`).join(" · ");
+  }
+  box.append(b, s);
+}
+
 function render(){
   const box = $("quiz");
   box.innerHTML = "";
-  answered = 0;
-  current.forEach(q => {
+  const t = game.turns[game.turn];
+  const pl = game.players[t.p];
+  game.current.forEach(q => {
     const card = document.createElement("div");
     card.className = "card";
     const tag = document.createElement("span");
@@ -411,50 +569,79 @@ function render(){
       const open = tip.classList.toggle("open");
       tipBtn.textContent = open ? "💡 Tipp ausblenden" : "💡 Tipp";
     };
-    let done = false;
-    setTimeout(() => {
-      if (done || !card.isConnected) return;
-      tipBtn.style.display = "";
-      requestAnimationFrame(() => tipBtn.classList.add("show"));
-    }, 5000);
+    const showResult = i => {
+      opts.children[q.richtig].classList.add("ok");
+      if (i !== q.richtig) opts.children[i].classList.add("bad");
+      exp.textContent = (i === q.richtig ? "✅ Richtig! " : "❌ Leider falsch. ") + q.erklaerung;
+    };
     q.antworten.forEach((txt, i) => {
       const b = document.createElement("button");
       b.textContent = txt;
       b.onclick = () => {
-        if (done) return;
-        done = true;
+        if (q.given != null) return;
+        q.given = i;
         tipBtn.style.display = "none";
-        answered++;
         $("err").textContent = "";
-        opts.children[q.richtig].classList.add("ok");
-        state.total++;
-        const st = stats[q.thema] || (stats[q.thema] = {r: 0, t: 0});
-        st.t++;
-        if (i === q.richtig) st.r++;
-        store.set("wq_stats", stats);
-        renderDashboard();
-        if (i === q.richtig) { state.score++; exp.textContent = "✅ Richtig! " + q.erklaerung; }
-        else { b.classList.add("bad"); exp.textContent = "❌ Leider falsch. " + q.erklaerung; }
-        store.set("wq_state", state);
-        updateStats();
+        pl.total++;
+        if (i === q.richtig) pl.score++;
+        if (game.single) {
+          const st = stats[q.thema] || (stats[q.thema] = {r: 0, t: 0});
+          st.t++;
+          if (i === q.richtig) st.r++;
+          store.set("wq_stats", stats);
+          renderDashboard();
+        }
+        showResult(i);
+        saveGame();
+        renderTurnHeader();
+        updateBar();
+        updateNextButton();
       };
       opts.appendChild(b);
     });
+    if (q.given != null) showResult(q.given);
+    else setTimeout(() => {
+      if (q.given != null || !card.isConnected) return;
+      tipBtn.style.display = "";
+      requestAnimationFrame(() => tipBtn.classList.add("show"));
+    }, 5000);
     card.append(tag, title, opts, tipBtn, tip, exp);
     box.appendChild(card);
   });
 }
 
-async function nextRound(){
+function updateNextButton(){
+  const last = game.turn >= game.turns.length - 1;
+  const allDone = game.current.every(q => q.given != null);
+  if (last) { $("next").textContent = "🏆 Ergebnis anzeigen"; return; }
+  const nt = game.turns[game.turn + 1];
+  $("next").textContent = game.single ? "Nächste Runde →" : (allDone ? `Weiter: ${game.players[nt.p].name} ist dran →` : "Weiter →");
+}
+
+function showSource(){
+  const src = {
+    ai: "🤖 Neue KI-Fragen von Google Gemini",
+    catalog: "📚 Fragen aus dem eingebauten Katalog. Für endlos neue KI-Fragen oben die KI einrichten.",
+    offline: "📚 Kein Internet: Fragen aus dem eingebauten Katalog",
+    fallback: "📚 KI gerade nicht erreichbar (" + (game.why || "Fehler") + "), Fragen aus dem Katalog"
+  };
+  $("source").textContent = src[game.src] || "";
+}
+
+async function nextTurn(){
   if (loading) return;
-  if (current.length && answered < current.length) {
-    $("err").textContent = "Beantworte erst alle vier Fragen.";
+  if (game.turn >= 0 && game.current.some(q => q.given == null)) {
+    $("err").textContent = "Beantworte erst alle Fragen.";
     return;
   }
+  if (game.turn >= game.turns.length - 1) { finishGame(); return; }
   loading = true;
   $("err").textContent = "";
   $("next").disabled = true;
   $("source").textContent = "";
+  game.turn++;
+  const t = game.turns[game.turn];
+  renderTurnHeader();
   const level = $("level").value;
   let result = null;
   if (prefetch) {
@@ -465,26 +652,77 @@ async function nextRound(){
     if (getKey()) $("quiz").innerHTML = '<div class="loading"><div class="spin"></div>KI erstellt neue Fragen …</div>';
     result = await loadRound(level);
   }
-  current = result.q;
-  if (result.src === "ai") recent = recent.concat(current.map(q => ({f: q.frage, k: q.thema}))).slice(-MAX_RECENT);
+  let qs = result.q;
+  if (t.n < qs.length) qs = shuffle(qs.slice()).slice(0, t.n).sort((a, b) => CATS.findIndex(c => c.key === a.thema) - CATS.findIndex(c => c.key === b.thema));
+  qs.forEach(q => q.given = null);
+  game.current = qs;
+  game.src = result.src; game.why = result.why || "";
+  if (result.src === "ai") recent = recent.concat(qs.map(q => ({f: q.frage, k: q.thema}))).slice(-MAX_RECENT);
   store.set("wq_recent", recent);
   store.set("wq_used", used);
-  state.round++;
-  store.set("wq_state", state);
-  updateStats();
+  saveGame();
   render();
+  showSource();
+  updateBar();
   window.scrollTo({top: 0, behavior: "smooth"});
-  const src = {
-    ai: "🤖 Neue KI-Fragen von Google Gemini",
-    catalog: "📚 Fragen aus dem eingebauten Katalog. Für endlos neue KI-Fragen oben die KI einrichten.",
-    offline: "📚 Kein Internet: Fragen aus dem eingebauten Katalog",
-    fallback: "📚 KI gerade nicht erreichbar (" + (result.why || "Fehler") + "), Fragen aus dem Katalog"
-  };
-  $("source").textContent = src[result.src];
   loading = false;
   $("next").disabled = false;
-  $("next").textContent = "Nächste Runde →";
-  startPrefetch();
+  updateNextButton();
+  if (game.turn < game.turns.length - 1) startPrefetch();
+}
+
+function finishGame(){
+  if (game.runningSince) { game.elapsed = elapsed(); game.runningSince = null; }
+  game.finished = true;
+  saveGame();
+  prefetch = null;
+  const box = $("result");
+  box.innerHTML = "";
+  const card = document.createElement("div");
+  card.className = "card summary";
+  const t1 = document.createElement("div");
+  t1.className = "note";
+  t1.textContent = `Spiel beendet · Spielzeit ${fmtTime(game.elapsed)} Min`;
+  card.appendChild(t1);
+  if (game.single) {
+    const pl = game.players[0];
+    const pct = pl.total ? Math.round(pl.score / pl.total * 100) : 0;
+    const big = document.createElement("div"); big.className = "big"; big.textContent = `${pl.score} / ${pl.total}`;
+    const msg = document.createElement("div");
+    msg.textContent = !pl.total ? "Keine Frage beantwortet." : `${pct} % richtig · ` + (pct >= 80 ? "Stark! 🎉" : pct >= 50 ? "Gut gemacht! 👍" : "Weiter üben, das wird! 💪");
+    card.append(big, msg);
+  } else {
+    const ranked = game.players.slice().sort((a, b) => b.score - a.score || a.total - b.total);
+    const top = ranked[0].score;
+    const winners = ranked.filter(p => p.score === top);
+    const head = document.createElement("div");
+    head.className = "big";
+    head.style.fontSize = "26px";
+    head.textContent = winners.length === 1 ? `🏆 ${winners[0].name} gewinnt!` : "🤝 Unentschieden!";
+    const sub = document.createElement("div");
+    sub.style.marginBottom = "14px";
+    sub.textContent = winners.length === 1 ? `mit ${top} richtigen Antworten` : `${winners.map(w => w.name).join(" und ")} mit je ${top} richtigen Antworten`;
+    card.append(head, sub);
+    let place = 0, prev = null;
+    ranked.forEach((p, i) => {
+      if (p.score !== prev) { place = i + 1; prev = p.score; }
+      const row = document.createElement("div");
+      row.className = "rank" + (p.score === top ? " win" : "");
+      const a = document.createElement("span"); a.textContent = place === 1 ? "🥇" : place === 2 ? "🥈" : place === 3 ? "🥉" : place + ".";
+      const n = document.createElement("span"); n.textContent = p.name;
+      const v = document.createElement("span"); v.textContent = `${p.score} / ${p.total}`;
+      row.append(a, n, v);
+      card.appendChild(row);
+    });
+  }
+  const again = document.createElement("button");
+  again.className = "primary";
+  again.style.marginTop = "18px";
+  again.textContent = "Neues Spiel";
+  again.onclick = () => showView("setup");
+  card.appendChild(again);
+  box.appendChild(card);
+  showView("result");
 }
 
 $("savekey").onclick = async () => {
@@ -528,7 +766,27 @@ $("delkey").onclick = () => {
   updateKeyState();
 };
 $("level").onchange = () => { prefetch = null; };
-$("next").onclick = nextRound;
+$("next").onclick = nextTurn;
+$("single").onchange = () => { setup.single = $("single").checked; store.set("wq_setup", setup); renderSetup(); };
+$("pcount").onchange = () => { setup.count = Number($("pcount").value); store.set("wq_setup", setup); renderSetup(); };
+$("start").onclick = () => {
+  if (game && !game.finished && game.players.some(p => p.total) && !confirm("Das laufende Spiel wird abgebrochen. Neues Spiel starten?")) return;
+  startGame();
+};
+$("resume").onclick = () => {
+  if (!game || game.finished) return;
+  game.runningSince = Date.now();
+  saveGame();
+  showView("game");
+  if (game.turn < 0 || !game.current.length) { game.turn = Math.max(-1, game.turn - (game.current.length ? 0 : 1)); nextTurn(); return; }
+  renderTurnHeader(); render(); showSource(); updateNextButton();
+};
+document.addEventListener("visibilitychange", () => {
+  if (!game || game.finished || $("game").hidden) return;
+  if (document.hidden) { game.elapsed = elapsed(); game.runningSince = null; }
+  else if (!game.runningSince) game.runningSince = Date.now();
+  saveGame();
+});
 function renderDashboard(){
   const box = $("dashbody");
   box.innerHTML = "";
@@ -586,28 +844,10 @@ function renderDashboard(){
 }
 
 $("endgame").onclick = () => {
-  if (loading) return;
-  if (!state.round && !state.total) { $("err").textContent = "Es läuft noch kein Spiel."; return; }
-  const sc = state.score, tot = state.total, rd = state.round;
-  state = {round: 0, score: 0, total: 0};
-  store.set("wq_state", state);
-  current = [];
-  answered = 0;
-  updateStats();
-  $("err").textContent = "";
-  $("source").textContent = "";
-  const pct = tot ? Math.round(sc / tot * 100) : 0;
-  const msg = !tot ? "Keine Frage beantwortet." : pct >= 80 ? "Stark! 🎉" : pct >= 50 ? "Gut gemacht! 👍" : "Weiter üben, das wird! 💪";
-  $("quiz").innerHTML = "";
-  const card = document.createElement("div");
-  card.className = "card summary";
-  const t1 = document.createElement("div"); t1.className = "note"; t1.textContent = `Spiel beendet nach ${rd} ${rd === 1 ? "Runde" : "Runden"}`;
-  const t2 = document.createElement("div"); t2.className = "big"; t2.textContent = `${sc} / ${tot}`;
-  const t3 = document.createElement("div"); t3.textContent = (tot ? pct + " % richtig · " : "") + msg;
-  card.append(t1, t2, t3);
-  $("quiz").appendChild(card);
-  $("next").textContent = "Neues Spiel starten";
-  window.scrollTo({top: 0, behavior: "smooth"});
+  if (loading || !game) return;
+  if (!game.players.some(p => p.total)) { game = null; store.del("wq_game"); showView("setup"); return; }
+  if (!confirm("Spiel jetzt beenden und Ergebnis anzeigen?")) return;
+  finishGame();
 };
 
 $("resetstats").onclick = () => {
@@ -627,10 +867,11 @@ function applyZoom(){
 $("zoomout").onclick = () => { zoom -= 0.1; applyZoom(); };
 $("zoomin").onclick = () => { zoom += 0.1; applyZoom(); };
 applyZoom();
-updateStats();
 updateKeyState();
 renderDashboard();
-if (state.round) $("next").textContent = "Nächste Runde →";
+store.del("wq_state");
+if (game && !game.finished) { game.elapsed = game.elapsed || 0; game.runningSince = null; saveGame(); }
+showView("setup");
 if (!getKey()) $("settings").open = true;
 </script>
 </body>
