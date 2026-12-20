@@ -161,12 +161,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <div id="histbody"></div>
   </details>
 
-  <footer>Version 18 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 19 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=18"></script>
+<script src="fragen.js?v=19"></script>
 <script>
-const APP_VERSION = "18";
+const APP_VERSION = "19";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -493,6 +493,62 @@ function addCat(pl, thema, right){
   const c = pl.cats[thema] || (pl.cats[thema] = {r: 0, t: 0});
   c.t++;
   if (right) c.r++;
+}
+
+function playerStats(players){
+  const wrap = document.createElement("div");
+  wrap.style.textAlign = "left";
+  wrap.style.marginTop = "22px";
+  const h = document.createElement("div");
+  h.style.fontWeight = "600";
+  h.style.marginBottom = "8px";
+  h.textContent = "📊 Stärken der einzelnen Spieler";
+  wrap.appendChild(h);
+  players.forEach(p => {
+    const box = document.createElement("div");
+    box.className = "catbox";
+    const title = document.createElement("div");
+    title.className = "cattitle";
+    title.textContent = `👤 ${p.name} · ${p.score} / ${p.total}`;
+    box.appendChild(title);
+    const rows = CATS.map(c => {
+      const x = (p.cats || {})[c.key] || {r: 0, t: 0};
+      return {c, r: x.r, t: x.t, p: x.t ? x.r / x.t : -1};
+    });
+    const played = rows.filter(x => x.t > 0);
+    if (!played.length) {
+      const n = document.createElement("div"); n.className = "note"; n.textContent = "Keine Fragen beantwortet";
+      box.appendChild(n); wrap.appendChild(box); return;
+    }
+    const sorted = played.slice().sort((a, b) => b.p - a.p || b.r - a.r);
+    const bestP = sorted[0].p, worstP = sorted[sorted.length - 1].p;
+    const best = sorted.filter(x => x.p === bestP);
+    const worst = sorted.filter(x => x.p === worstP);
+    const w = document.createElement("div");
+    w.className = "catwin";
+    w.textContent = bestP <= 0 ? "Noch keine Kategorie mit richtigen Antworten" :
+      `💪 Am stärksten: ${best.map(x => x.c.icon + " " + x.c.key).join(", ")} (${Math.round(bestP * 100)} %)`;
+    box.appendChild(w);
+    if (played.length > 1 && worstP < bestP) {
+      const l = document.createElement("div");
+      l.className = "catwin";
+      l.style.color = "var(--bad)";
+      l.textContent = `📚 Am schwächsten: ${worst.map(x => x.c.icon + " " + x.c.key).join(", ")} (${Math.round(worstP * 100)} %)`;
+      box.appendChild(l);
+    }
+    rows.forEach(x => {
+      const row = document.createElement("div");
+      row.className = "drow";
+      const n = document.createElement("span"); n.textContent = x.c.icon + " " + x.c.key;
+      const bar = document.createElement("div"); bar.className = "dbar";
+      const f = document.createElement("span"); f.style.width = (x.t ? Math.round(x.p * 100) : 0) + "%"; bar.appendChild(f);
+      const v = document.createElement("span"); v.className = "dval"; v.textContent = x.t ? `${Math.round(x.p * 100)} % (${x.r}/${x.t})` : "–";
+      row.append(n, bar, v);
+      box.appendChild(row);
+    });
+    wrap.appendChild(box);
+  });
+  return wrap;
 }
 
 function categoryStats(players, single){
@@ -839,7 +895,7 @@ function buildResultCard(data){
       row.append(a, n, v);
       card.appendChild(row);
     });
-    card.appendChild(categoryStats(data.players, false));
+    card.appendChild(playerStats(data.players));
   }
   return card;
 }
