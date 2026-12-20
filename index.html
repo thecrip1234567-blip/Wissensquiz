@@ -81,10 +81,15 @@ details a{color:var(--accent)}
 .pbox{border:1px solid var(--border);border-radius:12px;padding:10px;margin:8px 0}
 .pbox input{width:100%;box-sizing:border-box}
 .tlabel{font-size:13px;color:var(--muted);margin:8px 0 6px}
-.tlabel.bad{color:var(--bad)}
+.tlabel.warn{color:var(--bad)}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chips button{padding:6px 10px;font-size:13px;border-radius:999px}
 .chips button.sel{background:var(--accent);color:#fff;border-color:var(--accent)}
+.chips button:disabled{opacity:.4}
+.modes{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.modes button{flex:1;min-width:120px;padding:10px 8px;font-size:14px}
+.modes button.sel{background:var(--accent);color:#fff;border-color:var(--accent)}
+@media (prefers-color-scheme:dark){.modes button.sel{color:#0b0b0b}}
 @media (prefers-color-scheme:dark){.chips button.sel{color:#0b0b0b}}
 .tquick{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
 .tquick button{padding:4px 10px;font-size:12px}
@@ -131,13 +136,15 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
 
   <div id="setup" class="card setup">
     <h2>Neues Spiel</h2>
-    <label class="check"><input type="checkbox" id="single" checked> Einzelspieler</label>
+    <input type="checkbox" id="single" hidden>
+    <div id="modes" class="modes"></div>
+    <div id="pro" hidden></div>
     <div id="multi" hidden>
       <label>Anzahl Spieler
         <select id="pcount"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select>
       </label>
       <div id="names" class="names"></div>
-      <p class="note" style="margin-top:6px">ℹ️ Jeder Spieler wählt mindestens 4 Themen. Pro Fragerunde bekommt jeder 4 Fragen aus seinen Themen, bei mehr als 4 Themen wird reihum gewechselt. <b>Politik</b> und <b>Prominente</b>: Es kommen nur zeitlose Fragen (z.&nbsp;B. politisches System, bekannte Persönlichkeiten), keine tagesaktuellen, weil die schnell veralten.</p>
+      <p class="note" style="margin-top:6px">ℹ️ Jeder Spieler wählt genau 4 Themen. Pro Fragerunde bekommt jeder 4 Fragen, eine aus jedem seiner Themen. <b>Politik</b> und <b>Prominente</b>: Es kommen nur zeitlose Fragen (z.&nbsp;B. politisches System, bekannte Persönlichkeiten), keine tagesaktuellen, weil die schnell veralten.</p>
     </div>
     <div class="lbl" id="durlbl">Spieldauer</div>
     <div id="durations" class="seg"></div>
@@ -172,12 +179,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <div id="histbody"></div>
   </details>
 
-  <footer>Version 21 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 22 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=21"></script>
+<script src="fragen.js?v=22"></script>
 <script>
-const APP_VERSION = "21";
+const APP_VERSION = "22";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -208,7 +215,7 @@ const TOPICS = [
 ];
 const CATS = TOPICS.slice(0, 4);
 const DEFAULT_TOPICS = CATS.map(c => c.key);
-const MIN_TOPICS = 4;
+const MAX_TOPICS = 4;
 const catOf = k => TOPICS.find(t => t.key === k) || {key: k, icon: "❓", hint: ""};
 const topicKey = ts => ts.join("|");
 const $ = id => document.getElementById(id);
@@ -450,7 +457,7 @@ async function loadRound(level, topics){
 function startPrefetch(){
   if (!getKey() || !game) { prefetch = null; return; }
   const nt = game.turns[game.turn + 1];
-  const topics = game.single ? DEFAULT_TOPICS : (nt && nt.topics);
+  const topics = game.single ? (game.players[0].topics || DEFAULT_TOPICS) : (nt && nt.topics);
   if (!topics) { prefetch = null; return; }
   const level = $("level").value;
   const p = fetchAI(level, getKey(), topics).then(q => ({level, q, tk: topicKey(topics)}));
@@ -462,12 +469,48 @@ function startPrefetch(){
 const SKIP_SEC = 45;                // nach 45 s ohne Antwort erscheint "Überspringen"
 const BLOCK_MIN = 1;                // Planungswert: ca. 1 Minute pro Fragerunde (4 Fragen) inkl. Übergabe
 const DURATIONS = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60];
-let setup = Object.assign({single: true, count: 2, dur: 10, names: [], topics: []}, store.get("wq_setup", {}));
+let setup = Object.assign({single: true, count: 2, dur: 10, names: [], topics: [], pro: false, proTopics: []}, store.get("wq_setup", {}));
+if (setup.tv !== 22) { setup.topics = []; setup.proTopics = []; setup.tv = 22; }
 if (!Array.isArray(setup.topics)) setup.topics = [];
-const playerTopics = i => {
-  const t = (setup.topics[i] || DEFAULT_TOPICS).filter(k => TOPICS.some(x => x.key === k));
-  return TOPICS.map(x => x.key).filter(k => t.includes(k));
-};
+if (!Array.isArray(setup.proTopics)) setup.proTopics = [];
+const cleanTopics = arr => { const t = (arr || []).filter(k => TOPICS.some(x => x.key === k)); return TOPICS.map(x => x.key).filter(k => t.includes(k)).slice(0, MAX_TOPICS); };
+const playerTopics = i => cleanTopics(setup.topics[i]);
+const modeOf = () => !setup.single ? "multi" : setup.pro ? "pro" : "single";
+function topicPicker(getSel, setSel, extras){
+  const frag = document.createElement("div");
+  const lbl = document.createElement("div");
+  const chips = document.createElement("div");
+  chips.className = "chips";
+  const draw = () => {
+    const sel = getSel();
+    const full = sel.length >= MAX_TOPICS;
+    lbl.className = "tlabel" + (full ? "" : " warn");
+    lbl.textContent = full ? `✅ ${MAX_TOPICS} Themen ausgewählt` : `Themen: ${sel.length} von ${MAX_TOPICS} ausgewählt – bitte genau ${MAX_TOPICS} antippen`;
+    chips.innerHTML = "";
+    TOPICS.forEach(t => {
+      const b = document.createElement("button");
+      b.textContent = t.icon + " " + t.key;
+      const on = sel.includes(t.key);
+      if (on) b.classList.add("sel");
+      else if (full) b.disabled = true;
+      b.onclick = () => { setSel(on ? sel.filter(k => k !== t.key) : cleanTopics(sel.concat(t.key))); $("setuperr").textContent = ""; draw(); };
+      chips.appendChild(b);
+    });
+  };
+  const quick = document.createElement("div");
+  quick.className = "tquick";
+  const clr = document.createElement("button"); clr.textContent = "Auswahl löschen";
+  clr.onclick = () => { setSel([]); draw(); };
+  quick.appendChild(clr);
+  (extras || []).forEach(([txt, fn]) => {
+    const b = document.createElement("button"); b.textContent = txt;
+    b.onclick = () => { setSel(cleanTopics(fn())); draw(); };
+    quick.appendChild(b);
+  });
+  draw();
+  frag.append(lbl, chips, quick);
+  return frag;
+}
 let history = store.get("wq_history", []);
 let game = store.get("wq_game", null);
 if (game && game.planned == null) { game = null; try { localStorage.removeItem("wq_game"); } catch (e) {} }
@@ -487,6 +530,24 @@ const fmtTime = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padSt
 function renderSetup(){
   $("single").checked = setup.single;
   $("multi").hidden = setup.single;
+  const modes = $("modes");
+  modes.innerHTML = "";
+  [["single", "👤 Einzelspieler"], ["pro", "⭐ Einzelspieler Pro"], ["multi", "👥 Mehrspieler"]].forEach(([m, txt]) => {
+    const b = document.createElement("button");
+    b.textContent = txt;
+    if (modeOf() === m) b.classList.add("sel");
+    b.onclick = () => { setup.single = m !== "multi"; setup.pro = m === "pro"; store.set("wq_setup", setup); $("setuperr").textContent = ""; renderSetup(); };
+    modes.appendChild(b);
+  });
+  const pro = $("pro");
+  pro.innerHTML = "";
+  pro.hidden = modeOf() !== "pro";
+  if (modeOf() === "pro") {
+    const hint = document.createElement("div");
+    hint.className = "tlabel";
+    hint.textContent = "Wähle deine 4 eigenen Themen:";
+    pro.append(hint, topicPicker(() => cleanTopics(setup.proTopics), sel => { setup.proTopics = sel; store.set("wq_setup", setup); }));
+  }
   $("pcount").value = String(setup.count);
   const names = $("names");
   names.innerHTML = "";
@@ -499,34 +560,9 @@ function renderSetup(){
       inp.value = setup.names[i] || "";
       inp.maxLength = 20;
       inp.oninput = () => { setup.names[i] = inp.value; store.set("wq_setup", setup); $("setuperr").textContent = ""; };
-      const lbl = document.createElement("div");
-      const chips = document.createElement("div");
-      chips.className = "chips";
-      const save = sel => { setup.topics[i] = sel; store.set("wq_setup", setup); $("setuperr").textContent = ""; draw(); };
-      const draw = () => {
-        const sel = playerTopics(i);
-        lbl.className = "tlabel" + (sel.length < MIN_TOPICS ? " bad" : "");
-        lbl.textContent = `Themen: ${sel.length} ausgewählt` + (sel.length < MIN_TOPICS ? ` – bitte mindestens ${MIN_TOPICS} wählen` : "");
-        chips.innerHTML = "";
-        TOPICS.forEach(t => {
-          const b = document.createElement("button");
-          b.textContent = t.icon + " " + t.key;
-          if (sel.includes(t.key)) b.classList.add("sel");
-          b.onclick = () => save(sel.includes(t.key) ? sel.filter(k => k !== t.key) : sel.concat(t.key));
-          chips.appendChild(b);
-        });
-      };
-      const quick = document.createElement("div");
-      quick.className = "tquick";
-      const q1 = document.createElement("button"); q1.textContent = "Alle"; q1.onclick = () => save(TOPICS.map(t => t.key));
-      const q2 = document.createElement("button"); q2.textContent = "Standard (4)"; q2.onclick = () => save(DEFAULT_TOPICS.slice());
-      quick.append(q1, q2);
-      if (i > 0) {
-        const q3 = document.createElement("button"); q3.textContent = "Wie Spieler 1"; q3.onclick = () => save(playerTopics(0));
-        quick.appendChild(q3);
-      }
-      draw();
-      box.append(inp, lbl, chips, quick);
+      const picker = topicPicker(() => playerTopics(i), sel => { setup.topics[i] = sel; store.set("wq_setup", setup); },
+        i > 0 ? [["Wie Spieler 1", () => playerTopics(0)]] : []);
+      box.append(inp, picker);
       names.appendChild(box);
     }
   }
@@ -542,7 +578,7 @@ function renderSetup(){
   $("durlbl").hidden = setup.single;
   seg.hidden = setup.single;
   if (setup.single) {
-    $("plan").innerHTML = "Du spielst so lange du willst – Runde für Runde mit je 4 Fragen.<br>Mit <b>„Runde beenden“</b> hörst du auf und siehst die Auswertung dieser Spielrunde.<br><small>Deine Ergebnisse werden unten in der Statistik Einzelspieler dauerhaft gesammelt.</small>";
+    $("plan").innerHTML = (setup.pro ? "<b>Einzelspieler Pro:</b> Fragen aus deinen 4 gewählten Themen.<br>" : "<b>Einzelspieler:</b> Allgemeinwissen, Naturwissenschaft, Geschichte und Alltagsmathematik.<br>") + "Du spielst so lange du willst – Runde für Runde mit je 4 Fragen.<br>Mit <b>„Runde beenden“</b> hörst du auf und siehst die Auswertung dieser Spielrunde.<br><small>Deine Ergebnisse werden unten in der Statistik Einzelspieler dauerhaft gesammelt.</small>";
     $("resume").hidden = !(game && !game.finished);
     return;
   }
@@ -557,7 +593,7 @@ function renderSetup(){
 
 function makeTurn(p){
   const pl = game.players[p];
-  if (game.single || !pl.topics) return {p, n: 4, topics: DEFAULT_TOPICS.slice()};
+  if (!pl.topics) return {p, n: 4, topics: DEFAULT_TOPICS.slice()};
   const T = pl.topics, start = pl.rot || 0;
   const pick = [];
   for (let i = 0; i < 4; i++) pick.push(T[(start + i) % T.length]);
@@ -644,7 +680,8 @@ function categoryStats(players, single){
   h.style.marginBottom = "8px";
   h.textContent = single ? "📊 Deine Kategorien in dieser Spielrunde" : "📊 Wer war in welcher Kategorie am besten?";
   wrap.appendChild(h);
-  CATS.forEach(c => {
+  const keys = TOPICS.map(t => t.key).filter(k => players.some(p => (p.topics || DEFAULT_TOPICS).includes(k) || (p.cats || {})[k]));
+  keys.map(catOf).forEach(c => {
     const rows = players.map(p => {
       const x = (p.cats || {})[c.key] || {r: 0, t: 0};
       return {name: p.name, r: x.r, t: x.t, p: x.t ? x.r / x.t : -1};
@@ -711,13 +748,17 @@ function updateBar(){
 function startGame(){
   const names = playerNames();
   if (!setup.single) {
-    const bad = names.filter((_, i) => playerTopics(i).length < MIN_TOPICS);
-    if (bad.length) { $("setuperr").textContent = `Bitte für ${bad.join(", ")} mindestens ${MIN_TOPICS} Themen auswählen.`; return; }
+    const bad = names.filter((_, i) => playerTopics(i).length !== MAX_TOPICS);
+    if (bad.length) { $("setuperr").textContent = `Bitte für ${bad.join(", ")} genau ${MAX_TOPICS} Themen auswählen.`; return; }
+  } else if (setup.pro && cleanTopics(setup.proTopics).length !== MAX_TOPICS) {
+    $("setuperr").textContent = `Bitte für Einzelspieler Pro genau ${MAX_TOPICS} Themen auswählen.`; return;
   }
+  const soloTopics = setup.pro ? cleanTopics(setup.proTopics) : DEFAULT_TOPICS.slice();
   const p = planFor(names.length, setup.dur);
   game = {
     single: setup.single,
-    players: names.map((n, i) => ({name: n, score: 0, total: 0, cats: {}, topics: setup.single ? DEFAULT_TOPICS.slice() : playerTopics(i), rot: 0})),
+    players: names.map((n, i) => ({name: n, score: 0, total: 0, cats: {}, topics: setup.single ? soloTopics : playerTopics(i), rot: 0})),
+    pro: setup.single && !!setup.pro,
     planned: setup.single ? 0 : p.blocks, dur: setup.single ? 0 : setup.dur, extra: 0,
     turns: [],
     turn: -1, current: [], src: "", why: "",
@@ -740,7 +781,7 @@ function renderTurnHeader(){
   const s = document.createElement("small");
   if (game.single) {
     const r = game.turn + 1;
-    b.textContent = `Runde ${r}`;
+    b.textContent = (game.pro ? "⭐ Pro · " : "") + `Runde ${r}`;
     s.textContent = `Punkte: ${pl.score} / ${pl.total}`;
   } else {
     b.textContent = `🎯 ${pl.name} ist dran`;
@@ -1151,7 +1192,7 @@ document.addEventListener("visibilitychange", () => {
 function renderDashboard(){
   const box = $("dashbody");
   box.innerHTML = "";
-  const rows = CATS.map(c => {
+  const rows = TOPICS.filter(c => CATS.includes(c) || (stats[c.key] && stats[c.key].t)).map(c => {
     const st = stats[c.key] || {r: 0, t: 0};
     return {c, r: st.r, t: st.t, p: st.t ? st.r / st.t : null};
   });
