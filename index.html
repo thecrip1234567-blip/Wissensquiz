@@ -179,12 +179,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <div id="histbody"></div>
   </details>
 
-  <footer>Version 22 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 23 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=22"></script>
+<script src="fragen.js?v=23"></script>
 <script>
-const APP_VERSION = "22";
+const APP_VERSION = "23";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -307,13 +307,15 @@ async function resolveModel(key){
 
 function buildPrompt(level, topics){
   topics = topics || DEFAULT_TOPICS;
-  const avoid = topics.map(catOf).map(c => {
+  const uniq = [...new Set(topics)];
+  const count = k => topics.filter(x => x === k).length * 2;
+  const avoid = uniq.map(catOf).map(c => {
     const list = recent.filter(r => r.k === c.key).slice(-25).map(r => "- " + r.f);
     return list.length ? c.key + ":\n" + list.join("\n") : "";
   }).filter(Boolean).join("\n");
   return `Erstelle genau 8 Multiple-Choice-Quizfragen auf Deutsch, Schwierigkeit: ${level}.
-Je ZWEI verschiedene Fragen zu diesen Themen, in dieser Reihenfolge:
-${topics.map((k, i) => (i + 1) + ". " + k + " (" + catOf(k).hint + ")").join("\n")}
+Alle Fragen müssen sich voneinander unterscheiden. Verteilung auf diese Themen, in dieser Reihenfolge:
+${uniq.map((k, i) => (i + 1) + ". " + k + " (" + catOf(k).hint + "): " + count(k) + " Fragen").join("\n")}
 Schreibe bei "thema" genau den Themennamen wie oben angegeben.
 Wähle abwechslungsreiche, nicht naheliegende Fragen innerhalb jedes Themas.
 Regeln:
@@ -379,15 +381,18 @@ function validate(data, topics){
     let cat = cats.find(c => raw && typeof raw.thema === "string" && norm(raw.thema) === norm(c.key));
     if (!cat) cat = cats.find(c => raw && typeof raw.thema === "string" && norm(raw.thema).startsWith(norm(c.key).slice(0, 6)));
     if (!cat) cat = cats[list.length >= 8 ? Math.min(cats.length - 1, Math.floor(i / 2)) : i % cats.length];
+    if (byCat[cat.key] === undefined) byCat[cat.key] = [];
     byCat[cat.key].push(q);
   });
   const found = cats.filter(c => byCat[c.key].length).length;
   if (found < 2) throw new Error("KI-Antwort im falschen Format");
   const backup = fromCatalog(topics);
+  const taken = new Set();
   return cats.map((c, i) => {
-    const cand = byCat[c.key];
+    const cand = byCat[c.key].filter(x => !taken.has(norm(x.frage)));
     if (!cand.length) return backup[i];
     const q = cand.find(x => !isRepeat(x.frage)) || cand[0];
+    taken.add(norm(q.frage));
     return shuffleAnswers({thema: c.key, icon: c.icon, ...q});
   });
 }
@@ -457,7 +462,8 @@ async function loadRound(level, topics){
 function startPrefetch(){
   if (!getKey() || !game) { prefetch = null; return; }
   const nt = game.turns[game.turn + 1];
-  const topics = game.single ? (game.players[0].topics || DEFAULT_TOPICS) : (nt && nt.topics);
+  let topics = nt && nt.topics;
+  if (!topics && game.single) { const pl = game.players[0]; const r = pl.rot; topics = makeTurn(0).topics; pl.rot = r; }
   if (!topics) { prefetch = null; return; }
   const level = $("level").value;
   const p = fetchAI(level, getKey(), topics).then(q => ({level, q, tk: topicKey(topics)}));
@@ -476,7 +482,8 @@ if (!Array.isArray(setup.proTopics)) setup.proTopics = [];
 const cleanTopics = arr => { const t = (arr || []).filter(k => TOPICS.some(x => x.key === k)); return TOPICS.map(x => x.key).filter(k => t.includes(k)).slice(0, MAX_TOPICS); };
 const playerTopics = i => cleanTopics(setup.topics[i]);
 const modeOf = () => !setup.single ? "multi" : setup.pro ? "pro" : "single";
-function topicPicker(getSel, setSel, extras){
+function topicPicker(getSel, setSel, extras, min){
+  min = min || MAX_TOPICS;
   const frag = document.createElement("div");
   const lbl = document.createElement("div");
   const chips = document.createElement("div");
@@ -484,8 +491,11 @@ function topicPicker(getSel, setSel, extras){
   const draw = () => {
     const sel = getSel();
     const full = sel.length >= MAX_TOPICS;
-    lbl.className = "tlabel" + (full ? "" : " warn");
-    lbl.textContent = full ? `✅ ${MAX_TOPICS} Themen ausgewählt` : `Themen: ${sel.length} von ${MAX_TOPICS} ausgewählt – bitte genau ${MAX_TOPICS} antippen`;
+    const ok = sel.length >= min;
+    lbl.className = "tlabel" + (ok ? "" : " warn");
+    if (min === MAX_TOPICS) lbl.textContent = full ? `✅ ${MAX_TOPICS} Themen ausgewählt` : `Themen: ${sel.length} von ${MAX_TOPICS} ausgewählt – bitte genau ${MAX_TOPICS} antippen`;
+    else lbl.textContent = !sel.length ? `Bitte mindestens 1 Thema antippen (bis zu ${MAX_TOPICS} möglich)` :
+      `✅ ${sel.length} ${sel.length === 1 ? "Thema" : "Themen"} ausgewählt` + (full ? " (Maximum erreicht)" : ` – weitere optional, bis zu ${MAX_TOPICS}`);
     chips.innerHTML = "";
     TOPICS.forEach(t => {
       const b = document.createElement("button");
@@ -545,8 +555,8 @@ function renderSetup(){
   if (modeOf() === "pro") {
     const hint = document.createElement("div");
     hint.className = "tlabel";
-    hint.textContent = "Wähle deine 4 eigenen Themen:";
-    pro.append(hint, topicPicker(() => cleanTopics(setup.proTopics), sel => { setup.proTopics = sel; store.set("wq_setup", setup); }));
+    hint.textContent = "Wähle deine Themen – eins reicht, bis zu 4 sind möglich:";
+    pro.append(hint, topicPicker(() => cleanTopics(setup.proTopics), sel => { setup.proTopics = sel; store.set("wq_setup", setup); }, [], 1));
   }
   $("pcount").value = String(setup.count);
   const names = $("names");
@@ -578,7 +588,7 @@ function renderSetup(){
   $("durlbl").hidden = setup.single;
   seg.hidden = setup.single;
   if (setup.single) {
-    $("plan").innerHTML = (setup.pro ? "<b>Einzelspieler Pro:</b> Fragen aus deinen 4 gewählten Themen.<br>" : "<b>Einzelspieler:</b> Allgemeinwissen, Naturwissenschaft, Geschichte und Alltagsmathematik.<br>") + "Du spielst so lange du willst – Runde für Runde mit je 4 Fragen.<br>Mit <b>„Runde beenden“</b> hörst du auf und siehst die Auswertung dieser Spielrunde.<br><small>Deine Ergebnisse werden unten in der Statistik Einzelspieler dauerhaft gesammelt.</small>";
+    $("plan").innerHTML = (setup.pro ? "<b>Einzelspieler Pro:</b> Alle 4 Fragen pro Runde kommen aus deinen gewählten Themen. Bei weniger als 4 Themen gibt es mehrere Fragen pro Thema.<br>" : "<b>Einzelspieler:</b> Allgemeinwissen, Naturwissenschaft, Geschichte und Alltagsmathematik.<br>") + "Du spielst so lange du willst – Runde für Runde mit je 4 Fragen.<br>Mit <b>„Runde beenden“</b> hörst du auf und siehst die Auswertung dieser Spielrunde.<br><small>Deine Ergebnisse werden unten in der Statistik Einzelspieler dauerhaft gesammelt.</small>";
     $("resume").hidden = !(game && !game.finished);
     return;
   }
@@ -598,7 +608,8 @@ function makeTurn(p){
   const pick = [];
   for (let i = 0; i < 4; i++) pick.push(T[(start + i) % T.length]);
   pl.rot = (start + 4) % T.length;
-  return {p, n: 4, topics: TOPICS.map(x => x.key).filter(k => pick.includes(k))};
+  const order = k => TOPICS.findIndex(x => x.key === k);
+  return {p, n: 4, topics: pick.sort((a, b) => order(a) - order(b))};
 }
 function buildTurns(players, blocks){
   const turns = [];
@@ -750,8 +761,8 @@ function startGame(){
   if (!setup.single) {
     const bad = names.filter((_, i) => playerTopics(i).length !== MAX_TOPICS);
     if (bad.length) { $("setuperr").textContent = `Bitte für ${bad.join(", ")} genau ${MAX_TOPICS} Themen auswählen.`; return; }
-  } else if (setup.pro && cleanTopics(setup.proTopics).length !== MAX_TOPICS) {
-    $("setuperr").textContent = `Bitte für Einzelspieler Pro genau ${MAX_TOPICS} Themen auswählen.`; return;
+  } else if (setup.pro && !cleanTopics(setup.proTopics).length) {
+    $("setuperr").textContent = "Bitte für Einzelspieler Pro mindestens 1 Thema auswählen."; return;
   }
   const soloTopics = setup.pro ? cleanTopics(setup.proTopics) : DEFAULT_TOPICS.slice();
   const p = planFor(names.length, setup.dur);
