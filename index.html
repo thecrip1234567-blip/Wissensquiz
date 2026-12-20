@@ -179,12 +179,27 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <div id="histbody"></div>
   </details>
 
-  <footer>Version 26 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <details id="bank" class="dash">
+    <summary id="banksum">📥 Fragenpaket (10.000 Fragen)</summary>
+    <div id="bankbody">
+      <p class="note" style="margin-top:10px">Lädt einmalig <b>10.000 Fragen</b> zu allen 17 Themen (je ca. 590) und speichert sie dauerhaft auf diesem Gerät. Danach kommen die Fragen <b>sofort</b> – auch ohne Internet. Gespielte Fragen werden aus dem Paket entfernt, damit sich nichts wiederholt; du kannst es jederzeit wieder auffüllen.</p>
+      <p class="note">So geht's: oben die KI einrichten, Schwierigkeit wählen, dann auf „Download starten“ tippen. <b>App geöffnet und Bildschirm an lassen.</b> Du kannst jederzeit pausieren – Geladenes bleibt gespeichert. Wird das kostenlose Tageslimit von Gemini erreicht, pausiert der Download und du machst am nächsten Tag weiter.</p>
+      <div class="dbar" style="display:block;width:100%;height:12px;margin:12px 0 6px"><span id="bankbar" style="width:0%"></span></div>
+      <div id="bankcount" style="font-weight:600"></div>
+      <div id="bankstatus" class="note" style="margin-top:4px"></div>
+      <div class="row">
+        <button id="bankstart" class="primary">▶ Download starten</button>
+        <button id="bankdel">🗑 Paket löschen</button>
+      </div>
+    </div>
+  </details>
+
+  <footer>Version 27 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=26"></script>
+<script src="fragen.js?v=27"></script>
 <script>
-const APP_VERSION = "26";
+const APP_VERSION = "27";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -265,12 +280,14 @@ function updateKeyState(){
 /* ---------- Gemini ---------- */
 async function apiErr(res, model){
   let msg = "HTTP " + res.status;
-  try { const d = await res.json(); if (d.error && d.error.message) msg = d.error.message; } catch (e) {}
+  let raw = "";
+  try { const d = await res.json(); raw = JSON.stringify(d); if (d.error && d.error.message) msg = d.error.message; } catch (e) {}
   if (res.status === 400 && /API key/i.test(msg)) msg = "API-Schlüssel ungültig";
   else if (res.status === 403) msg = "API-Schlüssel nicht berechtigt";
   else if (res.status === 429) msg = "Limit erreicht";
   const e = new Error((model ? model + ": " : "") + msg.slice(0, 140));
   e.status = res.status;
+  e.raw = raw;
   return e;
 }
 
@@ -388,17 +405,55 @@ function parseAI(data, topics){
 }
 
 /* ---------- Fragen-Vorrat: übrige KI-Fragen werden für die nächsten Runden aufgehoben ---------- */
+const POOL_CAP = 1000;
+const IDB = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    if (typeof indexedDB === "undefined") return rej(new Error("kein IndexedDB"));
+    const r = indexedDB.open("wissensquiz", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("kv");
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  return {
+    async get(k){ const db = await open(); return new Promise((res, rej) => { const r = db.transaction("kv").objectStore("kv").get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+    async set(k, v){ const db = await open(); return new Promise((res, rej) => { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put(v, k); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); }
+  };
+})();
 let pool = store.get("wq_pool", {});
+let poolSaveT = null;
+function savePool(){
+  clearTimeout(poolSaveT);
+  poolSaveT = setTimeout(() => { IDB.set("pool", pool).then(() => store.del("wq_pool")).catch(() => store.set("wq_pool", pool)); }, 400);
+}
+IDB.get("pool").then(saved => {
+  if (saved && typeof saved === "object") {
+    for (const k in pool) saved[k] = (saved[k] || []).concat(pool[k]).slice(-POOL_CAP);
+    pool = saved;
+  }
+  savePool();
+  if (typeof renderBank === "function") renderBank();
+}).catch(() => {});
 const pk = (level, t) => level + "|" + t;
+const wcache = new Map();
+const W = t => { let w = wcache.get(t); if (!w) { w = words(t); wcache.set(t, w); } return w; };
+function similar(a, b){
+  if (norm(a) === norm(b)) return true;
+  const x = W(a), y = W(b);
+  if (!x.size || !y.size) return false;
+  let c = 0; x.forEach(v => { if (y.has(v)) c++; });
+  return c / Math.min(x.size, y.size) >= 0.8 && Math.abs(x.size - y.size) <= 2;
+}
 function addToPool(level, list){
   [...new Set(list.map(q => q.thema))].forEach(t => {
     const cand = list.filter(q => q.thema === t);
     const arr = pool[pk(level, t)] || [];
-    let good = cand.filter(q => !isRepeat(q.frage) && !arr.some(x => norm(x.frage) === norm(q.frage)));
+    let good = [];
+    cand.forEach(q => { if (!isRepeat(q.frage) && !arr.some(x => similar(x.frage, q.frage)) && !good.some(x => similar(x.frage, q.frage))) good.push(q); });
     if (!good.length && !arr.length) good = cand.slice(0, 1);
-    pool[pk(level, t)] = arr.concat(good).slice(-20);
+    pool[pk(level, t)] = arr.concat(good).slice(-POOL_CAP);
   });
-  store.set("wq_pool", pool);
+  savePool();
 }
 function poolHas(level, topics, factor){
   const need = {};
@@ -414,18 +469,30 @@ function takeOne(level, t){
 function takeFromPool(level, topics, partial){
   if (!partial && !poolHas(level, topics)) return null;
   const qs = topics.map(t => takeOne(level, t) || fromCatalog([t])[0]);
-  store.set("wq_pool", pool);
+  savePool();
+  return qs;
+}
+// Ohne KI/Internet: gespeicherte Fragen jeder Schwierigkeit nutzen, bevor der kleine Katalog drankommt
+function takeAnyLevel(level, topics){
+  const levels = [level, "Mittel", "Leicht", "Schwer"].filter((x, i, a) => a.indexOf(x) === i);
+  let hits = 0;
+  const qs = topics.map(t => {
+    for (const l of levels) { const q = takeOne(l, t); if (q) { hits++; return q; } }
+    return fromCatalog([t])[0];
+  });
+  if (!hits) return null;
+  savePool();
   return qs;
 }
 
 const THINK = [{thinkingConfig: {thinkingBudget: 0}}, {thinkingConfig: {thinkingLevel: "minimal"}}, {thinkingConfig: {thinkingLevel: "low"}}, {}];
 let think = store.get("wq_think", {});
 
-async function callModel(model, key, level, topics){
+async function callModel(model, key, level, topics, prompt){
   let i = think[model] || 0, res;
   for (; i < THINK.length; i++) {
     const body = JSON.stringify({
-      contents: [{role: "user", parts: [{text: buildPrompt(level, topics)}]}],
+      contents: [{role: "user", parts: [{text: prompt || buildPrompt(level, topics)}]}],
       generationConfig: {responseMimeType: "application/json", temperature: 1, ...THINK[i]}
     });
     res = await fetch(API + "models/" + model + ":generateContent", {
@@ -450,12 +517,12 @@ async function callModel(model, key, level, topics){
   return parseAI(extractJSON(text), topics);
 }
 
-async function fetchAI(level, key, topics){
+async function fetchAI(level, key, topics, prompt){
   const models = await listModels(key);
   let lastErr;
   for (const m of models.slice(0, 4)) {
     try {
-      const q = await callModel(m, key, level, topics);
+      const q = await callModel(m, key, level, topics, prompt);
       if (models[0] !== m) store.set("wq_models", [m, ...models.filter(x => x !== m)]);
       return q;
     } catch (e) {
@@ -495,15 +562,21 @@ function fetchToPool(level, topics){
 
 async function loadRound(level, topics){
   const key = getKey();
+  let q = takeFromPool(level, topics);
+  if (q) return {q, src: "pool"};
   if (key && navigator.onLine) {
-    let q = takeFromPool(level, topics);
-    if (q) return {q, src: "ai"};
     try {
       if (inflight) { await inflight.catch(() => {}); q = takeFromPool(level, topics); if (q) return {q, src: "ai"}; }
       await fetchToPool(level, topics);
       return {q: takeFromPool(level, topics, true), src: "ai"};
-    } catch (e) { return {q: fromCatalog(topics), src: "fallback", why: e.message}; }
+    } catch (e) {
+      q = takeAnyLevel(level, topics);
+      if (q) return {q, src: "pool"};
+      return {q: fromCatalog(topics), src: "fallback", why: e.message};
+    }
   }
+  q = takeAnyLevel(level, topics);
+  if (q) return {q, src: "pool"};
   return {q: fromCatalog(topics), src: key ? "offline" : "catalog"};
 }
 
@@ -524,6 +597,133 @@ function startPrefetch(){
   if (poolHas(level, topics, 2)) return;
   fetchToPool(level, topics);
 }
+
+/* ---------- Fragenpaket: 10.000 Fragen vorab herunterladen ---------- */
+const BANK_TARGET = 10000;
+const PER_TOPIC = Math.ceil(BANK_TARGET / TOPICS.length);
+const BANK_BATCH = 40;
+const BANK_SPACING = 13000;          // höchstens ca. 5 Anfragen pro Minute (kostenloses Limit)
+const SUBS = {
+  "Allgemeinwissen": ["Länder und Hauptstädte", "Feiertage und Bräuche", "Maße und Einheiten", "Rekorde", "Symbole und Flaggen", "Berufe", "Verkehr und Reisen", "Kalender und Zeit", "Sprichwörter", "Berühmte Bauwerke", "Erfindungen des Alltags", "Religionen und Mythen"],
+  "Naturwissenschaft": ["Physik", "Chemie und Elemente", "Biologie und Zellen", "menschlicher Körper", "Astronomie und Weltall", "Geologie", "Wetter und Klima", "Genetik", "Energie", "Optik und Licht", "Akustik", "berühmte Wissenschaftler"],
+  "Geschichte": ["Antike", "Römisches Reich", "Mittelalter", "Renaissance und Entdeckungen", "Französische Revolution", "Industrialisierung", "Erster Weltkrieg", "Weimarer Republik", "Zweiter Weltkrieg", "Kalter Krieg", "deutsche Teilung und Einheit", "alte Hochkulturen", "Kaiser und Könige", "Weltgeschichte außerhalb Europas"],
+  "Alltagsmathematik": ["Einkaufen und Rabatte", "Prozentrechnung", "Zeit und Uhrzeit", "Benzinverbrauch und Strecken", "Kochen und Rezepte umrechnen", "Zinsen und Sparen", "Flächen und Wohnungen", "Durchschnitt", "Dreisatz", "Trinkgeld", "Mengen und Einheiten umrechnen", "Geschwindigkeit"],
+  "Geografie": ["Europa", "Asien", "Afrika", "Amerika", "Ozeanien", "Flüsse", "Gebirge und Berge", "Inseln", "Meere und Seen", "deutsche Bundesländer und Städte", "Wüsten und Klimazonen", "Flaggen"],
+  "Sport": ["Fußball-Geschichte", "Olympische Spiele", "Tennis", "Formel 1", "Basketball", "Wintersport", "Leichtathletik", "Regeln verschiedener Sportarten", "Kampfsport", "Radsport", "Schwimmen", "Randsportarten"],
+  "Film & Serien": ["Filmklassiker", "Animationsfilme", "Science-Fiction", "Oscar-Gewinner", "Regisseure", "Filmmusik", "Serien-Klassiker", "deutsche Filme und Serien", "Superhelden", "Fantasy", "Horror und Thriller", "Komödien"],
+  "Musik": ["Klassik und Komponisten", "Rock", "Pop", "Hip-Hop", "Instrumente", "Musiktheorie", "deutsche Musik", "Eurovision", "Bands", "Jazz und Blues", "Musikgeschichte", "Oper und Musical"],
+  "Kunst & Literatur": ["Malerei", "Bildhauerei", "Architektur", "deutsche Literatur", "Weltliteratur", "Märchen und Sagen", "Kinder- und Jugendbücher", "Lyrik und Dichter", "Theater und Dramen", "Kunstepochen", "Museen", "Comics"],
+  "Tiere & Natur": ["Säugetiere", "Vögel", "Meerestiere", "Insekten", "Reptilien und Amphibien", "Bäume", "Blumen und Pflanzen", "Haustiere", "Dinosaurier", "Lebensräume", "Tierrekorde", "Pilze"],
+  "Essen & Trinken": ["italienische Küche", "asiatische Küche", "deutsche Küche", "Getränke", "Gewürze und Kräuter", "Obst und Gemüse", "Backen und Süßes", "Käse", "Kaffee und Tee", "Herkunft von Gerichten", "Fast Food", "Kochbegriffe"],
+  "Technik & Erfindungen": ["Computer und Internet", "Smartphones", "Raumfahrt", "Autos", "Flugzeuge", "Elektrizität", "Erfinder", "Medizintechnik", "Eisenbahn", "Kommunikation", "Energietechnik", "Abkürzungen der Technik"],
+  "Gaming": ["Nintendo", "PlayStation", "Xbox", "Retro-Spiele", "Rollenspiele", "Shooter", "Rennspiele", "Spielfiguren", "Spieleentwickler", "Mobile Games", "Open-World-Spiele", "Strategiespiele"],
+  "Prominente": ["Musiker der Vergangenheit", "Filmstars früherer Jahrzehnte", "Sportlegenden", "Erfinder und Wissenschaftler", "Künstler", "Schriftsteller", "Entdecker", "Unternehmensgründer", "Spitznamen berühmter Personen", "Herkunft berühmter Personen", "Komiker", "Modeschöpfer"],
+  "Politik": ["Grundgesetz", "Bundestag und Bundesrat", "Wahlen und Wahlsystem", "Europäische Union", "Vereinte Nationen", "Gewaltenteilung", "Geschichte der Bundesrepublik", "politische Begriffe", "Staatsformen", "Länder und Kommunen", "internationale Organisationen", "Verfassungsorgane"],
+  "Sprache & Wörter": ["Redewendungen", "Wortherkunft", "Fremdwörter", "Grammatik", "Rechtschreibung", "Synonyme und Antonyme", "Abkürzungen", "Dialekte", "englische Lehnwörter", "Sprichwörter", "Wortarten", "Sprachen der Welt"],
+  "Wirtschaft & Marken": ["Wirtschaftsbegriffe", "Geld und Währungen", "Banken", "Automarken", "Lebensmittelmarken", "Modemarken", "Technikfirmen", "Gründungsgeschichten", "Logos und Slogans", "Börse", "Handel", "Wirtschaftsgeschichte"]
+};
+const pick = (arr, n) => shuffle(arr.slice()).slice(0, n);
+function buildBulkPrompt(level, topic, n){
+  const c = catOf(topic);
+  const have = (pool[pk(level, topic)] || []).slice(-50).map(q => "- " + q.frage);
+  const asked = recent.filter(r => r.k === topic).slice(-20).map(r => "- " + r.f);
+  const avoid = have.concat(asked);
+  return `Erstelle genau ${n} verschiedene Multiple-Choice-Quizfragen auf Deutsch zum Thema "${topic}" (${c.hint}). Schwierigkeit: ${level}.
+Schwerpunkte für diese Serie (verteile die Fragen breit darauf, bleib aber im Thema): ${pick(SUBS[topic] || [], 3).join(", ")}.
+Regeln:
+- Jede Frage hat genau 4 Antwortmöglichkeiten, genau eine ist richtig.
+- Alle ${n} Fragen behandeln unterschiedliche Fakten.
+- Nur gesicherte, eindeutig überprüfbare Fakten, die sich nicht mehr ändern. Keine aktuellen Ereignisse, aktuellen Amtsinhaber, aktuellen Rekorde oder Tagesnachrichten.
+- Rechenaufgaben doppelt prüfen.
+- Kurze Erklärung (1 Satz), warum die Antwort stimmt.
+- Ein kurzer Tipp (1 Satz), der hilft, die Antwort aber NICHT verrät.
+${avoid.length ? "Diese Fragen gibt es schon. Stelle sie NICHT erneut und keine zum selben Fakt:\n" + avoid.join("\n") : ""}
+Antworte nur mit json in genau diesem Format:
+{"fragen":[{"thema":"${topic}","frage":"...","antworten":["A","B","C","D"],"richtig":0,"erklaerung":"...","tipp":"..."}]}
+"richtig" ist der Index (0-3) der richtigen Antwort.`;
+}
+
+let dl = {running: false, status: ""};
+let wake = null;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function requestWake(){ try { if (navigator.wakeLock && !wake) { wake = await navigator.wakeLock.request("screen"); wake.addEventListener("release", () => { wake = null; }); } } catch (e) {} }
+function releaseWake(){ try { if (wake) wake.release(); } catch (e) {} wake = null; }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && dl.running) requestWake(); });
+
+function topicHave(level, k){ return (pool[pk(level, k)] || []).length; }
+function bankCount(level){ return Math.min(BANK_TARGET, TOPICS.reduce((a, t) => a + Math.min(PER_TOPIC, topicHave(level, t.key)), 0)); }
+function renderBank(msg){
+  if (msg !== undefined) dl.status = msg;
+  const level = dl.running && dl.level ? dl.level : $("level").value;
+  const c = bankCount(level);
+  const pct = Math.min(100, c / BANK_TARGET * 100);
+  $("bankbar").style.width = pct.toFixed(1) + "%";
+  const fmt = n => n.toLocaleString("de-DE");
+  $("bankcount").textContent = `${fmt(c)} / ${fmt(BANK_TARGET)} Fragen geladen (${Math.floor(pct)} %) · Schwierigkeit: ${level}`;
+  const calls = TOPICS.reduce((a, t) => a + Math.ceil(Math.max(0, PER_TOPIC - topicHave(level, t.key)) / BANK_BATCH), 0);
+  const mins = Math.ceil(calls * BANK_SPACING / 60000);
+  $("bankstatus").textContent = (dl.status ? dl.status + " " : "") + (c < BANK_TARGET && calls ? `Noch ca. ${mins} Minuten (${calls} Abrufe).` : "");
+  $("banksum").textContent = `📥 Fragenpaket (${fmt(c)} / ${fmt(BANK_TARGET)})`;
+  const b = $("bankstart");
+  b.textContent = dl.running ? "⏸ Pause" : c >= BANK_TARGET ? "✅ Vollständig" : c ? "▶ Download fortsetzen" : "▶ Download starten";
+  b.disabled = !dl.running && c >= BANK_TARGET;
+}
+async function runBank(){
+  if (!getKey()) { renderBank("⚠️ Zuerst oben die KI einrichten (kostenloser Gemini-Schlüssel)."); return; }
+  if (!navigator.onLine) { renderBank("⚠️ Kein Internet."); return; }
+  dl.running = true;
+  dl.level = $("level").value;
+  const level = dl.level;
+  requestWake();
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  let fails = 0, last = 0, empty = 0;
+  renderBank("Download läuft …");
+  while (dl.running) {
+    const need = TOPICS.map(t => ({t, have: topicHave(level, t.key)})).filter(x => x.have < PER_TOPIC).sort((a, b) => a.have - b.have);
+    if (!need.length) { dl.running = false; renderBank("✅ Fertig! Alle 10.000 Fragen sind gespeichert und offline verfügbar."); break; }
+    const {t, have} = need[0];
+    const n = Math.max(10, Math.min(BANK_BATCH, PER_TOPIC - have));
+    const wait = last + BANK_SPACING - Date.now();
+    if (wait > 0) { renderBank(`⏳ Kurze Pause (Minutenlimit) … als Nächstes: ${t.icon} ${t.key}.`); await sleep(wait); if (!dl.running) break; }
+    last = Date.now();
+    renderBank(`⬇️ Lade ${t.icon} ${t.key} …`);
+    try {
+      const list = await fetchAI(level, getKey(), [t.key], buildBulkPrompt(level, t.key, n));
+      addToPool(level, list.map(q => ({...q, thema: t.key, icon: t.icon})));
+      fails = 0;
+      empty = topicHave(level, t.key) > have ? 0 : empty + 1;
+      if (empty >= 6) { dl.running = false; renderBank("⚠️ Die KI liefert gerade keine neuen Fragen. Bitte später erneut versuchen."); break; }
+    } catch (e) {
+      const raw = (e.raw || "") + " " + e.message;
+      if (e.status === 429) {
+        const sec = +((raw.match(/retry in ([\d.]+)s/i) || raw.match(/"retryDelay":"(\d+)s"/) || [])[1] || 0);
+        if (/PerDay/i.test(raw) || sec > 300) {
+          dl.running = false;
+          renderBank("⏸ Das kostenlose Tageslimit von Gemini ist erreicht. Morgen ab 9 Uhr einfach auf „Download fortsetzen“ tippen – alles Geladene bleibt gespeichert.");
+          break;
+        }
+        renderBank(`⏳ Minutenlimit erreicht, warte ${Math.max(30, Math.ceil(sec) || 60)} Sekunden …`);
+        await sleep(Math.max(30, Math.ceil(sec) || 60) * 1000);
+        continue;
+      }
+      if (++fails >= 3) { dl.running = false; renderBank("⚠️ Download angehalten: " + e.message + " – später erneut versuchen."); break; }
+      await sleep(5000);
+    }
+  }
+  releaseWake();
+  renderBank();
+}
+$("bankstart").onclick = () => {
+  if (dl.running) { dl.running = false; renderBank("⏸ Pausiert. Geladene Fragen bleiben gespeichert."); return; }
+  runBank();
+};
+$("bankdel").onclick = () => {
+  if (dl.running) { alert("Bitte den Download zuerst pausieren."); return; }
+  if (!confirm("Alle gespeicherten Fragen (Fragenpaket und Vorrat) löschen?")) return;
+  pool = {};
+  savePool();
+  renderBank("Paket gelöscht.");
+};
 
 /* ---------- Spielablauf ---------- */
 const SKIP_SEC = 45;                // nach 45 s ohne Antwort erscheint "Überspringen"
@@ -996,6 +1196,7 @@ function updateNextButton(){
 function showSource(){
   const src = {
     ai: "🤖 Neue KI-Fragen von Google Gemini",
+    pool: "📦 Fragen aus deinem gespeicherten Vorrat – sofort und auch offline",
     catalog: "📚 Fragen aus dem eingebauten Katalog. Für endlos neue KI-Fragen oben die KI einrichten.",
     offline: "📚 Kein Internet: Fragen aus dem eingebauten Katalog",
     fallback: "📚 KI gerade nicht erreichbar (" + (game.why || "Fehler") + "), Fragen aus dem Katalog"
@@ -1226,7 +1427,7 @@ $("delkey").onclick = () => {
   $("keymsg").style.color = "var(--muted)"; $("keymsg").textContent = "Schlüssel gelöscht.";
   updateKeyState();
 };
-$("level").onchange = () => { if (game && !game.finished && !$("game").hidden) startPrefetch(); };
+$("level").onchange = () => { renderBank(); if (game && !game.finished && !$("game").hidden) startPrefetch(); };
 $("next").onclick = nextTurn;
 $("single").onchange = () => { setup.single = $("single").checked; store.set("wq_setup", setup); renderSetup(); };
 $("pcount").onchange = () => { setup.count = Number($("pcount").value); store.set("wq_setup", setup); renderSetup(); };
@@ -1326,6 +1527,7 @@ applyZoom();
 updateKeyState();
 renderDashboard();
 renderHistory();
+renderBank();
 store.del("wq_state");
 if (game && !game.finished) {
   game.elapsed = game.elapsed || 0; game.runningSince = null;
