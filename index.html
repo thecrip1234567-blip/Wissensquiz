@@ -194,12 +194,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     </div>
   </details>
 
-  <footer>Version 27 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 28 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=27"></script>
+<script src="fragen.js?v=28"></script>
 <script>
-const APP_VERSION = "27";
+const APP_VERSION = "28";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -659,7 +659,7 @@ function renderBank(msg){
   const pct = Math.min(100, c / BANK_TARGET * 100);
   $("bankbar").style.width = pct.toFixed(1) + "%";
   const fmt = n => n.toLocaleString("de-DE");
-  $("bankcount").textContent = `${fmt(c)} / ${fmt(BANK_TARGET)} Fragen geladen (${Math.floor(pct)} %) · Schwierigkeit: ${level}`;
+  $("bankcount").textContent = `${fmt(c)} / ${fmt(BANK_TARGET)} Fragen geladen (${Math.floor(pct)} %) · Schwierigkeit: ${level.charAt(0).toUpperCase() + level.slice(1)}`;
   const calls = TOPICS.reduce((a, t) => a + Math.ceil(Math.max(0, PER_TOPIC - topicHave(level, t.key)) / BANK_BATCH), 0);
   const mins = Math.ceil(calls * BANK_SPACING / 60000);
   $("bankstatus").textContent = (dl.status ? dl.status + " " : "") + (c < BANK_TARGET && calls ? `Noch ca. ${mins} Minuten (${calls} Abrufe).` : "");
