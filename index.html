@@ -179,12 +179,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <div id="histbody"></div>
   </details>
 
-  <footer>Version 25 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 26 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=25"></script>
+<script src="fragen.js?v=26"></script>
 <script>
-const APP_VERSION = "25";
+const APP_VERSION = "26";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -243,7 +243,6 @@ function isRepeat(frage){
 let used = store.get("wq_used", {});
 let stats = store.get("wq_stats", {});
 let loading = false;
-let prefetch = null;
 
 const API = "https://generativelanguage.googleapis.com/v1beta/";
 const getKey = () => store.get("wq_key", "");
@@ -368,44 +367,79 @@ function normalize(q){
   return {frage: String(frage), antworten: answers, richtig: idx, erklaerung: String(q.erklaerung || q.explanation || q.erklärung || ""), tipp: String(q.tipp || q.tip || q.hinweis || q.hint || "")};
 }
 
-function validate(data, topics){
-  topics = topics || DEFAULT_TOPICS;
-  const cats = topics.map(catOf);
+function parseAI(data, topics){
+  const uniq = [...new Set(topics || DEFAULT_TOPICS)];
+  const cats = uniq.map(catOf);
   const list = findList(data);
   if (!list) throw new Error("KI-Antwort ohne Fragen");
-  const byCat = {};
-  cats.forEach(c => byCat[c.key] = []);
+  const out = [], seen = new Set();
   list.forEach((raw, i) => {
     const q = normalize(raw);
-    if (!q) return;
+    if (!q || seen.has(norm(q.frage))) return;
     let cat = cats.find(c => raw && typeof raw.thema === "string" && norm(raw.thema) === norm(c.key));
     if (!cat) cat = cats.find(c => raw && typeof raw.thema === "string" && norm(raw.thema).startsWith(norm(c.key).slice(0, 6)));
-    if (!cat) cat = cats[list.length >= 8 ? Math.min(cats.length - 1, Math.floor(i / 2)) : i % cats.length];
-    if (byCat[cat.key] === undefined) byCat[cat.key] = [];
-    byCat[cat.key].push(q);
+    if (!cat) cat = cats[Math.min(cats.length - 1, Math.floor(i * cats.length / list.length))];
+    seen.add(norm(q.frage));
+    out.push({thema: cat.key, icon: cat.icon, ...q});
   });
-  const found = cats.filter(c => byCat[c.key].length).length;
-  if (found < 2) throw new Error("KI-Antwort im falschen Format");
-  const backup = fromCatalog(topics);
-  const taken = new Set();
-  return cats.map((c, i) => {
-    const cand = byCat[c.key].filter(x => !taken.has(norm(x.frage)));
-    if (!cand.length) return backup[i];
-    const q = cand.find(x => !isRepeat(x.frage)) || cand[0];
-    taken.add(norm(q.frage));
-    return shuffleAnswers({thema: c.key, icon: c.icon, ...q});
-  });
+  const found = cats.filter(c => out.some(q => q.thema === c.key)).length;
+  if (found < Math.min(2, cats.length)) throw new Error("KI-Antwort im falschen Format");
+  return out;
 }
 
+/* ---------- Fragen-Vorrat: übrige KI-Fragen werden für die nächsten Runden aufgehoben ---------- */
+let pool = store.get("wq_pool", {});
+const pk = (level, t) => level + "|" + t;
+function addToPool(level, list){
+  [...new Set(list.map(q => q.thema))].forEach(t => {
+    const cand = list.filter(q => q.thema === t);
+    const arr = pool[pk(level, t)] || [];
+    let good = cand.filter(q => !isRepeat(q.frage) && !arr.some(x => norm(x.frage) === norm(q.frage)));
+    if (!good.length && !arr.length) good = cand.slice(0, 1);
+    pool[pk(level, t)] = arr.concat(good).slice(-20);
+  });
+  store.set("wq_pool", pool);
+}
+function poolHas(level, topics, factor){
+  const need = {};
+  topics.forEach(t => need[t] = (need[t] || 0) + (factor || 1));
+  return Object.keys(need).every(t => (pool[pk(level, t)] || []).length >= need[t]);
+}
+function takeOne(level, t){
+  const arr = pool[pk(level, t)] || [];
+  const q = arr.shift();
+  pool[pk(level, t)] = arr;
+  return q ? shuffleAnswers({...q, antworten: q.antworten.slice()}) : null;
+}
+function takeFromPool(level, topics, partial){
+  if (!partial && !poolHas(level, topics)) return null;
+  const qs = topics.map(t => takeOne(level, t) || fromCatalog([t])[0]);
+  store.set("wq_pool", pool);
+  return qs;
+}
+
+const THINK = [{thinkingConfig: {thinkingBudget: 0}}, {thinkingConfig: {thinkingLevel: "minimal"}}, {thinkingConfig: {thinkingLevel: "low"}}, {}];
+let think = store.get("wq_think", {});
+
 async function callModel(model, key, level, topics){
-  const body = JSON.stringify({
-    contents: [{role: "user", parts: [{text: buildPrompt(level, topics)}]}],
-    generationConfig: {responseMimeType: "application/json", temperature: 1}
-  });
-  const res = await fetch(API + "models/" + model + ":generateContent", {
-    method: "POST", headers: {"Content-Type": "application/json", "x-goog-api-key": key}, body
-  });
+  let i = think[model] || 0, res;
+  for (; i < THINK.length; i++) {
+    const body = JSON.stringify({
+      contents: [{role: "user", parts: [{text: buildPrompt(level, topics)}]}],
+      generationConfig: {responseMimeType: "application/json", temperature: 1, ...THINK[i]}
+    });
+    res = await fetch(API + "models/" + model + ":generateContent", {
+      method: "POST", headers: {"Content-Type": "application/json", "x-goog-api-key": key}, body
+    });
+    if (res.status === 400 && i < THINK.length - 1) {
+      const e = await apiErr(res.clone(), model);
+      if (/Schlüssel/.test(e.message)) throw e;
+      continue;
+    }
+    break;
+  }
   if (!res.ok) throw await apiErr(res, model);
+  if (think[model] !== i) { think[model] = i; store.set("wq_think", think); }
   const data = await res.json();
   const parts = data.candidates?.[0]?.content?.parts || [];
   const text = parts.filter(p => !p.thought).map(p => p.text || "").join("");
@@ -413,7 +447,7 @@ async function callModel(model, key, level, topics){
     const why = data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason || "leere Antwort";
     throw new Error(model + ": " + why);
   }
-  return validate(extractJSON(text), topics);
+  return parseAI(extractJSON(text), topics);
 }
 
 async function fetchAI(level, key, topics){
@@ -450,25 +484,45 @@ function fromCatalog(topics){
 }
 
 /* ---------- Runde laden ---------- */
+let inflight = null;
+function fetchToPool(level, topics){
+  if (inflight) return inflight;
+  const p = fetchAI(level, getKey(), topics).then(list => { addToPool(level, list); });
+  inflight = p;
+  p.catch(() => {}).finally(() => { if (inflight === p) inflight = null; });
+  return p;
+}
+
 async function loadRound(level, topics){
   const key = getKey();
   if (key && navigator.onLine) {
-    try { return {q: await fetchAI(level, key, topics), src: "ai"}; }
-    catch (e) { return {q: fromCatalog(topics), src: "fallback", why: e.message}; }
+    let q = takeFromPool(level, topics);
+    if (q) return {q, src: "ai"};
+    try {
+      if (inflight) { await inflight.catch(() => {}); q = takeFromPool(level, topics); if (q) return {q, src: "ai"}; }
+      await fetchToPool(level, topics);
+      return {q: takeFromPool(level, topics, true), src: "ai"};
+    } catch (e) { return {q: fromCatalog(topics), src: "fallback", why: e.message}; }
   }
   return {q: fromCatalog(topics), src: key ? "offline" : "catalog"};
 }
 
-function startPrefetch(){
-  if (!getKey() || !game) { prefetch = null; return; }
+function nextTopics(){
+  if (!game) return null;
   const nt = game.turns[game.turn + 1];
-  let topics = nt && nt.topics;
-  if (!topics && game.single) { const pl = game.players[0]; const r = pl.rot; topics = makeTurn(0).topics; pl.rot = r; }
-  if (!topics) { prefetch = null; return; }
+  if (nt && nt.topics) return nt.topics;
+  if (game.single) { const pl = game.players[0]; const r = pl.rot; const t = makeTurn(0).topics; pl.rot = r; return t; }
+  return null;
+}
+
+// Hält im Hintergrund genug KI-Fragen für die nächsten Runden bereit
+function startPrefetch(){
+  if (!getKey() || !game || !navigator.onLine) return;
+  const topics = nextTopics();
+  if (!topics) return;
   const level = $("level").value;
-  const p = fetchAI(level, getKey(), topics).then(q => ({level, q, tk: topicKey(topics)}));
-  p.catch(() => {});
-  prefetch = p;
+  if (poolHas(level, topics, 2)) return;
+  fetchToPool(level, topics);
 }
 
 /* ---------- Spielablauf ---------- */
@@ -780,7 +834,6 @@ function startGame(){
   };
   game.turns = buildTurns(names.length, setup.single ? 1 : p.blocks);
   saveGame();
-  prefetch = null;
   showView("game");
   nextTurn();
 }
@@ -975,15 +1028,8 @@ async function nextTurn(){
   renderTurnHeader();
   const level = $("level").value;
   const topics = t.topics || DEFAULT_TOPICS;
-  let result = null;
-  if (prefetch) {
-    const p = prefetch; prefetch = null;
-    try { const r = await p; if (r.level === level && r.tk === topicKey(topics)) result = {q: r.q, src: "ai"}; } catch (e) {}
-  }
-  if (!result) {
-    if (getKey()) $("quiz").innerHTML = '<div class="loading"><div class="spin"></div>KI erstellt neue Fragen …</div>';
-    result = await loadRound(level, topics);
-  }
+  if (getKey() && !poolHas(level, topics)) $("quiz").innerHTML = '<div class="loading"><div class="spin"></div>KI erstellt neue Fragen …</div>';
+  const result = await loadRound(level, topics);
   let qs = result.q;
   if (t.n < qs.length) qs = shuffle(qs.slice()).slice(0, t.n);
   qs.forEach(q => q.given = null);
@@ -1066,7 +1112,6 @@ function finishGame(){
   if (game.runningSince) { game.elapsed = elapsed(); game.runningSince = null; }
   game.finished = true;
   saveGame();
-  prefetch = null;
   const data = {single: game.single, players: game.players, elapsed: game.elapsed, dur: game.dur, early: !!game.early};
   if (!game.single && game.players.some(p => p.total)) {
     history.unshift({...data, date: Date.now()});
@@ -1155,7 +1200,7 @@ $("savekey").onclick = async () => {
     msg.textContent = "Schlüssel gespeichert. Teste KI-Fragen …";
     const level = $("level").value;
     const q = await fetchAI(level, k);
-    prefetch = Promise.resolve({level, q, tk: topicKey(DEFAULT_TOPICS)});
+    addToPool(level, q);
     msg.style.color = "var(--ok)"; msg.textContent = "KI funktioniert (" + store.get("wq_models", [""])[0] + "). Die nächste Runde kommt von der KI.";
   } catch (e) {
     msg.style.color = "var(--bad)"; msg.textContent = "KI-Test fehlgeschlagen: " + e.message;
@@ -1169,7 +1214,7 @@ $("testkey").onclick = async () => {
   try {
     const level = $("level").value;
     const q = await fetchAI(level, getKey());
-    prefetch = Promise.resolve({level, q, tk: topicKey(DEFAULT_TOPICS)});
+    addToPool(level, q);
     msg.style.color = "var(--ok)"; msg.textContent = "KI funktioniert (" + store.get("wq_models", [""])[0] + ").";
   } catch (e) {
     msg.style.color = "var(--bad)"; msg.textContent = "KI-Test fehlgeschlagen: " + e.message;
@@ -1177,11 +1222,11 @@ $("testkey").onclick = async () => {
 };
 $("key").oninput = () => { $("keymsg").textContent = ""; };
 $("delkey").onclick = () => {
-  store.del("wq_key"); store.del("wq_models"); prefetch = null;
+  store.del("wq_key"); store.del("wq_models");
   $("keymsg").style.color = "var(--muted)"; $("keymsg").textContent = "Schlüssel gelöscht.";
   updateKeyState();
 };
-$("level").onchange = () => { prefetch = null; };
+$("level").onchange = () => { if (game && !game.finished && !$("game").hidden) startPrefetch(); };
 $("next").onclick = nextTurn;
 $("single").onchange = () => { setup.single = $("single").checked; store.set("wq_setup", setup); renderSetup(); };
 $("pcount").onchange = () => { setup.count = Number($("pcount").value); store.set("wq_setup", setup); renderSetup(); };
