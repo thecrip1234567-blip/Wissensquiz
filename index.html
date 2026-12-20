@@ -104,12 +104,6 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <p class="note" style="margin-top:10px">Der Schlüssel bleibt nur auf diesem Gerät gespeichert. Ohne Schlüssel kommen die Fragen aus dem eingebauten Fragenkatalog.</p>
   </details>
 
-  <details id="dashboard" class="dash">
-    <summary>📊 Deine Statistik</summary>
-    <div id="dashbody"></div>
-    <div class="row"><button id="resetstats">Statistik zurücksetzen</button></div>
-  </details>
-
   <div class="bar">
     <label>Schwierigkeit
       <select id="level">
@@ -134,7 +128,7 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
       </label>
       <div id="names" class="names"></div>
     </div>
-    <div class="lbl">Spieldauer</div>
+    <div class="lbl" id="durlbl">Spieldauer</div>
     <div id="durations" class="seg"></div>
     <div id="plan" class="plan"></div>
     <div class="row">
@@ -157,12 +151,22 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
 
   <div id="result" hidden></div>
 
-  <footer>Version 17 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <details id="dashboard" class="dash" style="margin-top:24px">
+    <summary>📊 Statistik Einzelspieler</summary>
+    <div id="dashbody"></div>
+  </details>
+
+  <details id="history" class="dash">
+    <summary id="histsum">🏆 Mehrspieler-Ergebnisse</summary>
+    <div id="histbody"></div>
+  </details>
+
+  <footer>Version 18 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=17"></script>
+<script src="fragen.js?v=18"></script>
 <script>
-const APP_VERSION = "17";
+const APP_VERSION = "18";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -419,8 +423,9 @@ function startPrefetch(){
 /* ---------- Spielablauf ---------- */
 const SKIP_SEC = 45;                // nach 45 s ohne Antwort erscheint "Überspringen"
 const BLOCK_MIN = 1;                // Planungswert: ca. 1 Minute pro Fragerunde (4 Fragen) inkl. Übergabe
-const DURATIONS = [5, 10, 15, 20, 25, 30];
+const DURATIONS = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60];
 let setup = Object.assign({single: true, count: 2, dur: 10, names: []}, store.get("wq_setup", {}));
+let history = store.get("wq_history", []);
 let game = store.get("wq_game", null);
 if (game && game.planned == null) { game = null; try { localStorage.removeItem("wq_game"); } catch (e) {} }
 let timer = null;
@@ -461,7 +466,14 @@ function renderSetup(){
     b.onclick = () => { setup.dur = d; store.set("wq_setup", setup); renderSetup(); };
     seg.appendChild(b);
   });
-  const players = setup.single ? 1 : setup.count;
+  $("durlbl").hidden = setup.single;
+  seg.hidden = setup.single;
+  if (setup.single) {
+    $("plan").innerHTML = "Du spielst so lange du willst – Runde für Runde mit je 4 Fragen.<br>Mit <b>„Runde beenden“</b> hörst du auf und siehst die Auswertung dieser Spielrunde.<br><small>Deine Ergebnisse werden unten in der Statistik Einzelspieler dauerhaft gesammelt.</small>";
+    $("resume").hidden = !(game && !game.finished);
+    return;
+  }
+  const players = setup.count;
   const p = planFor(players, setup.dur);
   let txt = (setup.single ? "Du bekommst " : "Jeder Spieler bekommt ") + `<b>mindestens ${p.blocks} ${p.blocks === 1 ? "Fragerunde" : "Fragerunden"}</b> à 4 Fragen (= ${p.perPlayer} Fragen).`;
   txt += `<br>Spieldauer: <b>mindestens ${setup.dur} Minuten</b>`;
@@ -483,17 +495,17 @@ function addCat(pl, thema, right){
   if (right) c.r++;
 }
 
-function categoryStats(){
+function categoryStats(players, single){
   const wrap = document.createElement("div");
   wrap.style.textAlign = "left";
   wrap.style.marginTop = "22px";
   const h = document.createElement("div");
   h.style.fontWeight = "600";
   h.style.marginBottom = "8px";
-  h.textContent = "📊 Wer war in welcher Kategorie am besten?";
+  h.textContent = single ? "📊 Deine Kategorien in dieser Spielrunde" : "📊 Wer war in welcher Kategorie am besten?";
   wrap.appendChild(h);
   CATS.forEach(c => {
-    const rows = game.players.map(p => {
+    const rows = players.map(p => {
       const x = (p.cats || {})[c.key] || {r: 0, t: 0};
       return {name: p.name, r: x.r, t: x.t, p: x.t ? x.r / x.t : -1};
     }).filter(x => x.t > 0);
@@ -512,6 +524,7 @@ function categoryStats(){
     const winners = rows.filter(x => x.p === best.p && x.r === best.r);
     const w = document.createElement("div");
     w.className = "catwin";
+    if (single) w.style.display = "none";
     w.textContent = best.r === 0 ? "Niemand hatte hier eine richtige Antwort" :
       (winners.length === 1 ? "🏅 " + best.name : "🏅 " + winners.map(x => x.name).join(" & ") + " (gleichauf)") + ` · ${Math.round(best.p * 100)} %`;
     box.appendChild(w);
@@ -547,8 +560,11 @@ function elapsed(){ return game ? (game.elapsed || 0) + (game.runningSince ? (Da
 
 function updateBar(){
   if (!game || game.finished || $("game").hidden) { $("stats").textContent = ""; return; }
-  const left = game.dur * 60 - elapsed();
-  $("stats").textContent = `⏱ ${fmtTime(elapsed())} / mind. ${game.dur}:00` + (left > 0 ? "" : " ✓");
+  if (game.single) $("stats").textContent = `⏱ ${fmtTime(elapsed())}`;
+  else {
+    const left = game.dur * 60 - elapsed();
+    $("stats").textContent = `⏱ ${fmtTime(elapsed())} / mind. ${game.dur}:00` + (left > 0 ? "" : " ✓");
+  }
   if (!loading && game.turn >= 0 && game.current.length && !game.waiting) updateNextButton();
 }
 
@@ -558,8 +574,8 @@ function startGame(){
   game = {
     single: setup.single,
     players: names.map(n => ({name: n, score: 0, total: 0, cats: {}})),
-    planned: p.blocks, dur: setup.dur, extra: 0,
-    turns: buildTurns(names.length, p.blocks),
+    planned: setup.single ? 0 : p.blocks, dur: setup.single ? 0 : setup.dur, extra: 0,
+    turns: buildTurns(names.length, setup.single ? 1 : p.blocks),
     turn: -1, current: [], src: "", why: "",
     elapsed: 0, runningSince: Date.now(), finished: false
   };
@@ -578,7 +594,7 @@ function renderTurnHeader(){
   const s = document.createElement("small");
   if (game.single) {
     const r = game.turn + 1;
-    b.textContent = r > game.planned ? `Zusatzrunde ${r - game.planned}` : `Runde ${r} von mind. ${game.planned}`;
+    b.textContent = `Runde ${r}`;
     s.textContent = `Punkte: ${pl.score} / ${pl.total}`;
   } else {
     b.textContent = `🎯 ${pl.name} ist dran`;
@@ -710,6 +726,7 @@ function render(){
 function updateNextButton(){
   const last = game.turn >= game.turns.length - 1;
   const allDone = game.current.every(q => q.given != null);
+  if (game.single) { $("next").textContent = "Nächste Runde →"; return; }
   if (last && elapsed() >= game.dur * 60) { $("next").textContent = "🏆 Ergebnis anzeigen"; return; }
   const nt = last ? {p: 0} : game.turns[game.turn + 1];
   $("next").textContent = game.single ? "Nächste Runde →" : (allDone ? `Weiter: ${game.players[nt.p].name} ist dran →` : "Weiter →");
@@ -733,10 +750,13 @@ async function nextTurn(){
     return;
   }
   if (game.turn >= game.turns.length - 1) {
-    if (elapsed() >= game.dur * 60) { finishGame(); return; }
+    if (game.single) { game.turns.push({p: 0, n: 4}); }
+    else if (elapsed() >= game.dur * 60) { finishGame(); return; }
+    else {
     game.players.forEach((_, p) => game.turns.push({p, n: 4}));
     game.extra++;
     game.extraNote = true;
+    }
   }
   loading = true;
   $("err").textContent = "";
@@ -780,28 +800,24 @@ async function nextTurn(){
   startPrefetch();
 }
 
-function finishGame(){
-  if (game.runningSince) { game.elapsed = elapsed(); game.runningSince = null; }
-  game.finished = true;
-  saveGame();
-  prefetch = null;
-  const box = $("result");
-  box.innerHTML = "";
+function buildResultCard(data){
   const card = document.createElement("div");
   card.className = "card summary";
   const t1 = document.createElement("div");
   t1.className = "note";
-  t1.textContent = `Spiel beendet · Spielzeit ${fmtTime(game.elapsed)} Min`;
+  t1.textContent = (data.date ? new Date(data.date).toLocaleString("de-DE", {day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"}) + " · " : "Spiel beendet · ") +
+    `Spielzeit ${fmtTime(data.elapsed)} Min` + (data.dur ? ` · gewählt ${data.dur} Min` : "");
   card.appendChild(t1);
-  if (game.single) {
-    const pl = game.players[0];
+  if (data.single) {
+    const pl = data.players[0];
     const pct = pl.total ? Math.round(pl.score / pl.total * 100) : 0;
     const big = document.createElement("div"); big.className = "big"; big.textContent = `${pl.score} / ${pl.total}`;
     const msg = document.createElement("div");
     msg.textContent = !pl.total ? "Keine Frage beantwortet." : `${pct} % richtig · ` + (pct >= 80 ? "Stark! 🎉" : pct >= 50 ? "Gut gemacht! 👍" : "Weiter üben, das wird! 💪");
     card.append(big, msg);
+    if (pl.total) card.appendChild(categoryStats(data.players, true));
   } else {
-    const ranked = game.players.slice().sort((a, b) => b.score - a.score || a.total - b.total);
+    const ranked = data.players.slice().sort((a, b) => b.score - a.score || a.total - b.total);
     const top = ranked[0].score;
     const winners = ranked.filter(p => p.score === top);
     const head = document.createElement("div");
@@ -823,8 +839,26 @@ function finishGame(){
       row.append(a, n, v);
       card.appendChild(row);
     });
+    card.appendChild(categoryStats(data.players, false));
   }
-  if (!game.single) card.appendChild(categoryStats());
+  return card;
+}
+
+function finishGame(){
+  if (game.runningSince) { game.elapsed = elapsed(); game.runningSince = null; }
+  game.finished = true;
+  saveGame();
+  prefetch = null;
+  const data = {single: game.single, players: game.players, elapsed: game.elapsed, dur: game.dur};
+  if (!game.single && game.players.some(p => p.total)) {
+    history.unshift({...data, date: Date.now()});
+    history = history.slice(0, 10);
+    store.set("wq_history", history);
+    renderHistory();
+  }
+  const box = $("result");
+  box.innerHTML = "";
+  const card = buildResultCard(data);
   const again = document.createElement("button");
   again.className = "primary";
   again.style.marginTop = "18px";
@@ -833,6 +867,58 @@ function finishGame(){
   card.appendChild(again);
   box.appendChild(card);
   showView("result");
+}
+
+function renderHistory(){
+  $("histsum").textContent = `🏆 Mehrspieler-Ergebnisse (${history.length}/10)`;
+  const box = $("histbody");
+  box.innerHTML = "";
+  if (!history.length) {
+    const n = document.createElement("p"); n.className = "note"; n.style.marginTop = "10px";
+    n.textContent = "Noch keine Mehrspieler-Spiele. Hier werden die letzten 10 Spiele mit Namen und Kategorie-Auswertung gespeichert.";
+    box.appendChild(n);
+    return;
+  }
+  const info = document.createElement("p"); info.className = "note"; info.style.marginTop = "10px";
+  info.textContent = "Die letzten 10 Spiele werden gespeichert. Ältere werden automatisch gelöscht.";
+  box.appendChild(info);
+  history.forEach((h, idx) => {
+    const d = document.createElement("details");
+    d.style.margin = "8px 0";
+    const sm = document.createElement("summary");
+    const ranked = h.players.slice().sort((a, b) => b.score - a.score);
+    const top = ranked[0].score;
+    const win = ranked.filter(p => p.score === top).map(p => p.name).join(" & ");
+    sm.textContent = new Date(h.date).toLocaleString("de-DE", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) + ` · ${h.players.map(p => p.name).join(", ")} · 🏆 ${win}`;
+    d.appendChild(sm);
+    d.addEventListener("toggle", () => {
+      if (!d.open || d.querySelector(".summary")) return;
+      const card = buildResultCard(h);
+      card.style.marginTop = "10px";
+      const del = document.createElement("button");
+      del.style.marginTop = "14px";
+      del.textContent = "🗑 Dieses Ergebnis löschen";
+      del.onclick = () => {
+        if (!confirm("Dieses Mehrspieler-Ergebnis löschen?")) return;
+        history.splice(idx, 1);
+        store.set("wq_history", history);
+        renderHistory();
+      };
+      card.appendChild(del);
+      d.appendChild(card);
+    });
+    box.appendChild(d);
+  });
+  const all = document.createElement("button");
+  all.style.marginTop = "8px";
+  all.textContent = "Alle Mehrspieler-Ergebnisse löschen";
+  all.onclick = () => {
+    if (!confirm("Alle gespeicherten Mehrspieler-Ergebnisse löschen?")) return;
+    history = [];
+    store.set("wq_history", history);
+    renderHistory();
+  };
+  box.appendChild(all);
 }
 
 $("savekey").onclick = async () => {
@@ -909,7 +995,7 @@ function renderDashboard(){
   const head = document.createElement("p");
   head.className = "note";
   head.style.marginTop = "10px";
-  if (!total) { head.textContent = "Noch keine Antworten. Spiel ein paar Runden, dann siehst du hier deine Stärken und Schwächen."; box.appendChild(head); return; }
+  if (!total) { head.textContent = "Noch keine Antworten. Spiel ein paar Runden im Einzelspieler-Modus, dann siehst du hier deine Stärken und Schwächen – über alle Spiele zusammengerechnet."; box.appendChild(head); return; }
   head.textContent = `Insgesamt ${right} von ${total} richtig (${Math.round(right / total * 100)} %)`;
   box.appendChild(head);
   rows.forEach(x => {
@@ -960,12 +1046,6 @@ $("endgame").onclick = () => {
   finishGame();
 };
 
-$("resetstats").onclick = () => {
-  if (!confirm("Statistik wirklich zurücksetzen? Das kann nicht rückgängig gemacht werden.")) return;
-  stats = {};
-  store.set("wq_stats", stats);
-  renderDashboard();
-};
 let zoom = Number(store.get("wq_zoom", 1)) || 1;
 function applyZoom(){
   zoom = Math.min(1.4, Math.max(0.6, Math.round(zoom * 10) / 10));
@@ -979,6 +1059,7 @@ $("zoomin").onclick = () => { zoom += 0.1; applyZoom(); };
 applyZoom();
 updateKeyState();
 renderDashboard();
+renderHistory();
 store.del("wq_state");
 if (game && !game.finished) {
   game.elapsed = game.elapsed || 0; game.runningSince = null;
