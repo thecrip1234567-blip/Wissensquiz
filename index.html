@@ -78,6 +78,16 @@ details a{color:var(--accent)}
 .rank.win{font-weight:600}
 [hidden]{display:none!important}
 .catbox{border-top:1px solid var(--border);padding:10px 0}
+.pbox{border:1px solid var(--border);border-radius:12px;padding:10px;margin:8px 0}
+.pbox input{width:100%;box-sizing:border-box}
+.tlabel{font-size:13px;color:var(--muted);margin:8px 0 6px}
+.tlabel.bad{color:var(--bad)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{padding:6px 10px;font-size:13px;border-radius:999px}
+.chips button.sel{background:var(--accent);color:#fff;border-color:var(--accent)}
+@media (prefers-color-scheme:dark){.chips button.sel{color:#0b0b0b}}
+.tquick{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.tquick button{padding:4px 10px;font-size:12px}
 .cattitle{font-size:15px;font-weight:600}
 .catwin{font-size:14px;color:var(--ok);margin:2px 0 4px}
 footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
@@ -127,6 +137,7 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
         <select id="pcount"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select>
       </label>
       <div id="names" class="names"></div>
+      <p class="note" style="margin-top:6px">ℹ️ Jeder Spieler wählt mindestens 4 Themen. Pro Fragerunde bekommt jeder 4 Fragen aus seinen Themen, bei mehr als 4 Themen wird reihum gewechselt. <b>Politik</b> und <b>Prominente</b>: Es kommen nur zeitlose Fragen (z.&nbsp;B. politisches System, bekannte Persönlichkeiten), keine tagesaktuellen, weil die schnell veralten.</p>
     </div>
     <div class="lbl" id="durlbl">Spieldauer</div>
     <div id="durations" class="seg"></div>
@@ -161,12 +172,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <div id="histbody"></div>
   </details>
 
-  <footer>Version 20 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 21 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=20"></script>
+<script src="fragen.js?v=21"></script>
 <script>
-const APP_VERSION = "20";
+const APP_VERSION = "21";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -176,12 +187,30 @@ const APP_VERSION = "20";
     }
   } catch (e) {}
 })();
-const CATS = [
-  {key:"Allgemeinwissen", icon:"🌍"},
-  {key:"Naturwissenschaft", icon:"🔬"},
-  {key:"Geschichte", icon:"📜"},
-  {key:"Alltagsmathematik", icon:"🧮"}
+const TOPICS = [
+  {key:"Allgemeinwissen", icon:"🌍", hint:"gemischtes Allgemeinwissen"},
+  {key:"Naturwissenschaft", icon:"🔬", hint:"Physik, Chemie, Biologie, Weltall, menschlicher Körper"},
+  {key:"Geschichte", icon:"📜", hint:"Ereignisse, Epochen, Herrscher, Jahreszahlen"},
+  {key:"Alltagsmathematik", icon:"🧮", hint:"eine kurze Rechenaufgabe aus dem Alltag, z. B. Einkaufen, Prozente, Zeit, Verbrauch; Ergebnis doppelt prüfen"},
+  {key:"Geografie", icon:"🗺️", hint:"Länder, Hauptstädte, Flüsse, Gebirge, Meere, Flaggen"},
+  {key:"Sport", icon:"⚽", hint:"Regeln, Sportarten, historische Rekorde und Titel, die sich nicht mehr ändern (keine aktuellen Tabellen oder Rekorde)"},
+  {key:"Film & Serien", icon:"🎬", hint:"bekannte Filme und Serien, Regisseure, Schauspieler, Figuren, Oscars vergangener Jahre"},
+  {key:"Musik", icon:"🎵", hint:"Bands, bekannte Hits, Komponisten, Instrumente, Musiktheorie (keine Liedtexte zitieren)"},
+  {key:"Kunst & Literatur", icon:"🎨", hint:"Maler, Kunstwerke, Bücher, Autoren, Stilrichtungen"},
+  {key:"Tiere & Natur", icon:"🐾", hint:"Tierarten, Pflanzen, Lebensräume, Rekorde der Natur"},
+  {key:"Essen & Trinken", icon:"🍝", hint:"Gerichte, Länderküchen, Zutaten, Getränke"},
+  {key:"Technik & Erfindungen", icon:"💡", hint:"Erfinder, Erfindungen, Computer, Internet, Fahrzeuge"},
+  {key:"Gaming", icon:"🎮", hint:"Videospiele, Konsolen, Spielfiguren, Spielegeschichte; nur gesicherte Fakten, keine aktuellen Verkaufszahlen"},
+  {key:"Prominente", icon:"⭐", hint:"ZEITLOSE Fragen zu bekannten Persönlichkeiten aus Musik, Film, Sport und Geschichte, z. B. Herkunft, berühmte Werke, Spitznamen; keine aktuellen Beziehungen, Skandale oder Nachrichten, nichts was sich ändern kann"},
+  {key:"Politik", icon:"🏛️", hint:"ZEITLOSE Fragen zum politischen System, Verfassung, Institutionen (Bundestag, EU, UNO) und zu abgeschlossener politischer Geschichte; KEINE Fragen nach aktuellen Amtsinhabern, Parteien-Umfragen oder Tagespolitik, neutral formuliert"},
+  {key:"Sprache & Wörter", icon:"💬", hint:"Redewendungen, Herkunft von Wörtern, Fremdwörter, Grammatik, Rechtschreibung"},
+  {key:"Wirtschaft & Marken", icon:"💰", hint:"Grundbegriffe der Wirtschaft, Herkunft bekannter Marken und Firmen, Währungen; keine Aktienkurse oder aktuellen Zahlen"}
 ];
+const CATS = TOPICS.slice(0, 4);
+const DEFAULT_TOPICS = CATS.map(c => c.key);
+const MIN_TOPICS = 4;
+const catOf = k => TOPICS.find(t => t.key === k) || {key: k, icon: "❓", hint: ""};
+const topicKey = ts => ts.join("|");
 const $ = id => document.getElementById(id);
 const store = {
   get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
@@ -269,23 +298,26 @@ async function resolveModel(key){
   return (await listModels(key))[0];
 }
 
-function buildPrompt(level){
-  const avoid = CATS.map(c => {
+function buildPrompt(level, topics){
+  topics = topics || DEFAULT_TOPICS;
+  const avoid = topics.map(catOf).map(c => {
     const list = recent.filter(r => r.k === c.key).slice(-25).map(r => "- " + r.f);
     return list.length ? c.key + ":\n" + list.join("\n") : "";
   }).filter(Boolean).join("\n");
   return `Erstelle genau 8 Multiple-Choice-Quizfragen auf Deutsch, Schwierigkeit: ${level}.
-Je ZWEI verschiedene Fragen zu diesen Themen, in dieser Reihenfolge: Allgemeinwissen, Naturwissenschaft, Geschichte, Alltagsmathematik (eine kurze Rechenaufgabe aus dem Alltag, z. B. Einkaufen, Prozente, Zeit, Verbrauch).
-Wähle abwechslungsreiche, nicht naheliegende Themen innerhalb jeder Kategorie.
+Je ZWEI verschiedene Fragen zu diesen Themen, in dieser Reihenfolge:
+${topics.map((k, i) => (i + 1) + ". " + k + " (" + catOf(k).hint + ")").join("\n")}
+Schreibe bei "thema" genau den Themennamen wie oben angegeben.
+Wähle abwechslungsreiche, nicht naheliegende Fragen innerhalb jedes Themas.
 Regeln:
 - Jede Frage hat genau 4 Antwortmöglichkeiten, genau eine ist richtig.
-- Nur gesicherte, eindeutig überprüfbare Fakten. Keine Fragen zu aktuellen Ereignissen, Politik oder Personen der Gegenwart.
+- Nur gesicherte, eindeutig überprüfbare Fakten, die sich nicht mehr ändern. Keine Fragen zu aktuellen Ereignissen, aktuellen Amtsinhabern, aktuellen Rekorden oder Tagesnachrichten.
 - Prüfe bei Mathe das Ergebnis doppelt.
 - Kurze Erklärung (1 Satz), warum die Antwort stimmt. Bei Mathe den Rechenweg.
 - Ein kurzer Tipp (1 Satz), der beim Nachdenken hilft, die richtige Antwort aber NICHT verrät und nicht direkt nennt.
 ${avoid ? "Diese Fragen wurden schon gestellt. Stelle sie NICHT erneut und auch keine ähnlichen Fragen zum selben Fakt:\n" + avoid : ""}
 Antworte nur mit json in genau diesem Format:
-{"fragen":[{"thema":"Allgemeinwissen","frage":"...","antworten":["A","B","C","D"],"richtig":0,"erklaerung":"...","tipp":"..."}]}
+{"fragen":[{"thema":"${topics[0]}","frage":"...","antworten":["A","B","C","D"],"richtig":0,"erklaerung":"...","tipp":"..."}]}
 "richtig" ist der Index (0-3) der richtigen Antwort.`;
 }
 
@@ -327,22 +359,25 @@ function normalize(q){
   return {frage: String(frage), antworten: answers, richtig: idx, erklaerung: String(q.erklaerung || q.explanation || q.erklärung || ""), tipp: String(q.tipp || q.tip || q.hinweis || q.hint || "")};
 }
 
-function validate(data){
+function validate(data, topics){
+  topics = topics || DEFAULT_TOPICS;
+  const cats = topics.map(catOf);
   const list = findList(data);
   if (!list) throw new Error("KI-Antwort ohne Fragen");
   const byCat = {};
-  CATS.forEach(c => byCat[c.key] = []);
+  cats.forEach(c => byCat[c.key] = []);
   list.forEach((raw, i) => {
     const q = normalize(raw);
     if (!q) return;
-    let cat = CATS.find(c => raw && typeof raw.thema === "string" && norm(raw.thema).startsWith(norm(c.key).slice(0, 6)));
-    if (!cat) cat = CATS[list.length >= 8 ? Math.min(3, Math.floor(i / 2)) : i % 4];
+    let cat = cats.find(c => raw && typeof raw.thema === "string" && norm(raw.thema) === norm(c.key));
+    if (!cat) cat = cats.find(c => raw && typeof raw.thema === "string" && norm(raw.thema).startsWith(norm(c.key).slice(0, 6)));
+    if (!cat) cat = cats[list.length >= 8 ? Math.min(cats.length - 1, Math.floor(i / 2)) : i % cats.length];
     byCat[cat.key].push(q);
   });
-  const found = CATS.filter(c => byCat[c.key].length).length;
+  const found = cats.filter(c => byCat[c.key].length).length;
   if (found < 2) throw new Error("KI-Antwort im falschen Format");
-  const backup = fromCatalog();
-  return CATS.map((c, i) => {
+  const backup = fromCatalog(topics);
+  return cats.map((c, i) => {
     const cand = byCat[c.key];
     if (!cand.length) return backup[i];
     const q = cand.find(x => !isRepeat(x.frage)) || cand[0];
@@ -350,9 +385,9 @@ function validate(data){
   });
 }
 
-async function callModel(model, key, level){
+async function callModel(model, key, level, topics){
   const body = JSON.stringify({
-    contents: [{role: "user", parts: [{text: buildPrompt(level)}]}],
+    contents: [{role: "user", parts: [{text: buildPrompt(level, topics)}]}],
     generationConfig: {responseMimeType: "application/json", temperature: 1}
   });
   const res = await fetch(API + "models/" + model + ":generateContent", {
@@ -366,15 +401,15 @@ async function callModel(model, key, level){
     const why = data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason || "leere Antwort";
     throw new Error(model + ": " + why);
   }
-  return validate(extractJSON(text));
+  return validate(extractJSON(text), topics);
 }
 
-async function fetchAI(level, key){
+async function fetchAI(level, key, topics){
   const models = await listModels(key);
   let lastErr;
   for (const m of models.slice(0, 4)) {
     try {
-      const q = await callModel(m, key, level);
+      const q = await callModel(m, key, level, topics);
       if (models[0] !== m) store.set("wq_models", [m, ...models.filter(x => x !== m)]);
       return q;
     } catch (e) {
@@ -388,9 +423,9 @@ async function fetchAI(level, key){
 }
 
 /* ---------- Fragenkatalog ---------- */
-function fromCatalog(){
-  return CATS.map(c => {
-    const list = FRAGENKATALOG[c.key];
+function fromCatalog(topics){
+  return (topics || DEFAULT_TOPICS).map(catOf).map(c => {
+    const list = FRAGENKATALOG[c.key] || FRAGENKATALOG["Allgemeinwissen"];
     let u = used[c.key] || [];
     if (u.length >= list.length) u = [];
     const free = list.map((_, i) => i).filter(i => !u.includes(i));
@@ -403,19 +438,22 @@ function fromCatalog(){
 }
 
 /* ---------- Runde laden ---------- */
-async function loadRound(level){
+async function loadRound(level, topics){
   const key = getKey();
   if (key && navigator.onLine) {
-    try { return {q: await fetchAI(level, key), src: "ai"}; }
-    catch (e) { return {q: fromCatalog(), src: "fallback", why: e.message}; }
+    try { return {q: await fetchAI(level, key, topics), src: "ai"}; }
+    catch (e) { return {q: fromCatalog(topics), src: "fallback", why: e.message}; }
   }
-  return {q: fromCatalog(), src: key ? "offline" : "catalog"};
+  return {q: fromCatalog(topics), src: key ? "offline" : "catalog"};
 }
 
 function startPrefetch(){
-  if (!getKey()) { prefetch = null; return; }
+  if (!getKey() || !game) { prefetch = null; return; }
+  const nt = game.turns[game.turn + 1];
+  const topics = game.single ? DEFAULT_TOPICS : (nt && nt.topics);
+  if (!topics) { prefetch = null; return; }
   const level = $("level").value;
-  const p = fetchAI(level, getKey()).then(q => ({level, q}));
+  const p = fetchAI(level, getKey(), topics).then(q => ({level, q, tk: topicKey(topics)}));
   p.catch(() => {});
   prefetch = p;
 }
@@ -424,7 +462,12 @@ function startPrefetch(){
 const SKIP_SEC = 45;                // nach 45 s ohne Antwort erscheint "Überspringen"
 const BLOCK_MIN = 1;                // Planungswert: ca. 1 Minute pro Fragerunde (4 Fragen) inkl. Übergabe
 const DURATIONS = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60];
-let setup = Object.assign({single: true, count: 2, dur: 10, names: []}, store.get("wq_setup", {}));
+let setup = Object.assign({single: true, count: 2, dur: 10, names: [], topics: []}, store.get("wq_setup", {}));
+if (!Array.isArray(setup.topics)) setup.topics = [];
+const playerTopics = i => {
+  const t = (setup.topics[i] || DEFAULT_TOPICS).filter(k => TOPICS.some(x => x.key === k));
+  return TOPICS.map(x => x.key).filter(k => t.includes(k));
+};
 let history = store.get("wq_history", []);
 let game = store.get("wq_game", null);
 if (game && game.planned == null) { game = null; try { localStorage.removeItem("wq_game"); } catch (e) {} }
@@ -449,12 +492,42 @@ function renderSetup(){
   names.innerHTML = "";
   if (!setup.single) {
     for (let i = 0; i < setup.count; i++) {
+      const box = document.createElement("div");
+      box.className = "pbox";
       const inp = document.createElement("input");
       inp.placeholder = "Name Spieler " + (i + 1);
       inp.value = setup.names[i] || "";
       inp.maxLength = 20;
       inp.oninput = () => { setup.names[i] = inp.value; store.set("wq_setup", setup); $("setuperr").textContent = ""; };
-      names.appendChild(inp);
+      const lbl = document.createElement("div");
+      const chips = document.createElement("div");
+      chips.className = "chips";
+      const save = sel => { setup.topics[i] = sel; store.set("wq_setup", setup); $("setuperr").textContent = ""; draw(); };
+      const draw = () => {
+        const sel = playerTopics(i);
+        lbl.className = "tlabel" + (sel.length < MIN_TOPICS ? " bad" : "");
+        lbl.textContent = `Themen: ${sel.length} ausgewählt` + (sel.length < MIN_TOPICS ? ` – bitte mindestens ${MIN_TOPICS} wählen` : "");
+        chips.innerHTML = "";
+        TOPICS.forEach(t => {
+          const b = document.createElement("button");
+          b.textContent = t.icon + " " + t.key;
+          if (sel.includes(t.key)) b.classList.add("sel");
+          b.onclick = () => save(sel.includes(t.key) ? sel.filter(k => k !== t.key) : sel.concat(t.key));
+          chips.appendChild(b);
+        });
+      };
+      const quick = document.createElement("div");
+      quick.className = "tquick";
+      const q1 = document.createElement("button"); q1.textContent = "Alle"; q1.onclick = () => save(TOPICS.map(t => t.key));
+      const q2 = document.createElement("button"); q2.textContent = "Standard (4)"; q2.onclick = () => save(DEFAULT_TOPICS.slice());
+      quick.append(q1, q2);
+      if (i > 0) {
+        const q3 = document.createElement("button"); q3.textContent = "Wie Spieler 1"; q3.onclick = () => save(playerTopics(0));
+        quick.appendChild(q3);
+      }
+      draw();
+      box.append(inp, lbl, chips, quick);
+      names.appendChild(box);
     }
   }
   const seg = $("durations");
@@ -482,9 +555,18 @@ function renderSetup(){
   $("resume").hidden = !(game && !game.finished);
 }
 
+function makeTurn(p){
+  const pl = game.players[p];
+  if (game.single || !pl.topics) return {p, n: 4, topics: DEFAULT_TOPICS.slice()};
+  const T = pl.topics, start = pl.rot || 0;
+  const pick = [];
+  for (let i = 0; i < 4; i++) pick.push(T[(start + i) % T.length]);
+  pl.rot = (start + 4) % T.length;
+  return {p, n: 4, topics: TOPICS.map(x => x.key).filter(k => pick.includes(k))};
+}
 function buildTurns(players, blocks){
   const turns = [];
-  for (let b = 0; b < blocks; b++) for (let p = 0; p < players; p++) turns.push({p, n: 4});
+  for (let b = 0; b < blocks; b++) for (let p = 0; p < players; p++) turns.push(makeTurn(p));
   return turns;
 }
 
@@ -511,8 +593,10 @@ function playerStats(players){
     title.className = "cattitle";
     title.textContent = `👤 ${p.name} · ${p.score} / ${p.total}`;
     box.appendChild(title);
-    const rows = CATS.map(c => {
-      const x = (p.cats || {})[c.key] || {r: 0, t: 0};
+    const keys = TOPICS.map(t => t.key).filter(k => (p.topics || DEFAULT_TOPICS).includes(k) || (p.cats || {})[k]);
+    const rows = keys.map(k => {
+      const c = catOf(k);
+      const x = (p.cats || {})[k] || {r: 0, t: 0};
       return {c, r: x.r, t: x.t, p: x.t ? x.r / x.t : -1};
     });
     const played = rows.filter(x => x.t > 0);
@@ -626,15 +710,20 @@ function updateBar(){
 
 function startGame(){
   const names = playerNames();
+  if (!setup.single) {
+    const bad = names.filter((_, i) => playerTopics(i).length < MIN_TOPICS);
+    if (bad.length) { $("setuperr").textContent = `Bitte für ${bad.join(", ")} mindestens ${MIN_TOPICS} Themen auswählen.`; return; }
+  }
   const p = planFor(names.length, setup.dur);
   game = {
     single: setup.single,
-    players: names.map(n => ({name: n, score: 0, total: 0, cats: {}})),
+    players: names.map((n, i) => ({name: n, score: 0, total: 0, cats: {}, topics: setup.single ? DEFAULT_TOPICS.slice() : playerTopics(i), rot: 0})),
     planned: setup.single ? 0 : p.blocks, dur: setup.single ? 0 : setup.dur, extra: 0,
-    turns: buildTurns(names.length, setup.single ? 1 : p.blocks),
+    turns: [],
     turn: -1, current: [], src: "", why: "",
     elapsed: 0, runningSince: Date.now(), finished: false
   };
+  game.turns = buildTurns(names.length, setup.single ? 1 : p.blocks);
   saveGame();
   prefetch = null;
   showView("game");
@@ -672,10 +761,12 @@ function render(){
     const a = document.createElement("div"); a.className = "note"; a.textContent = "Handy weitergeben an";
     const b = document.createElement("div"); b.className = "big"; b.textContent = "🎯 " + game.players[t0.p].name;
     const c = document.createElement("div"); c.textContent = "4 Fragen · in Ruhe überlegen";
+    const tt = document.createElement("div"); tt.className = "note"; tt.style.marginTop = "6px";
+    tt.textContent = "Themen: " + (t0.topics || DEFAULT_TOPICS).map(k => catOf(k).icon + " " + k).join(" · ");
     const go = document.createElement("button");
     go.className = "primary"; go.style.marginTop = "16px"; go.textContent = "▶ Los geht's";
     go.onclick = () => { game.waiting = false; saveGame(); render(); updateNextButton(); };
-    card.append(a, b, c, go);
+    card.append(a, b, c, tt, go);
     box.appendChild(card);
     $("next").hidden = true;
     return;
@@ -812,10 +903,10 @@ async function nextTurn(){
     return;
   }
   if (game.turn >= game.turns.length - 1) {
-    if (game.single) { game.turns.push({p: 0, n: 4}); }
+    if (game.single) { game.turns.push(makeTurn(0)); }
     else if (elapsed() >= game.dur * 60) { finishGame(); return; }
     else {
-    game.players.forEach((_, p) => game.turns.push({p, n: 4}));
+    game.players.forEach((_, p) => game.turns.push(makeTurn(p)));
     game.extra++;
     game.extraNote = true;
     }
@@ -828,17 +919,18 @@ async function nextTurn(){
   const t = game.turns[game.turn];
   renderTurnHeader();
   const level = $("level").value;
+  const topics = t.topics || DEFAULT_TOPICS;
   let result = null;
   if (prefetch) {
     const p = prefetch; prefetch = null;
-    try { const r = await p; if (r.level === level) result = {q: r.q, src: "ai"}; } catch (e) {}
+    try { const r = await p; if (r.level === level && r.tk === topicKey(topics)) result = {q: r.q, src: "ai"}; } catch (e) {}
   }
   if (!result) {
     if (getKey()) $("quiz").innerHTML = '<div class="loading"><div class="spin"></div>KI erstellt neue Fragen …</div>';
-    result = await loadRound(level);
+    result = await loadRound(level, topics);
   }
   let qs = result.q;
-  if (t.n < qs.length) qs = shuffle(qs.slice()).slice(0, t.n).sort((a, b) => CATS.findIndex(c => c.key === a.thema) - CATS.findIndex(c => c.key === b.thema));
+  if (t.n < qs.length) qs = shuffle(qs.slice()).slice(0, t.n);
   qs.forEach(q => q.given = null);
   game.current = qs;
   game.waiting = !game.single;
@@ -1008,7 +1100,7 @@ $("savekey").onclick = async () => {
     msg.textContent = "Schlüssel gespeichert. Teste KI-Fragen …";
     const level = $("level").value;
     const q = await fetchAI(level, k);
-    prefetch = Promise.resolve({level, q});
+    prefetch = Promise.resolve({level, q, tk: topicKey(DEFAULT_TOPICS)});
     msg.style.color = "var(--ok)"; msg.textContent = "KI funktioniert (" + store.get("wq_models", [""])[0] + "). Die nächste Runde kommt von der KI.";
   } catch (e) {
     msg.style.color = "var(--bad)"; msg.textContent = "KI-Test fehlgeschlagen: " + e.message;
@@ -1022,7 +1114,7 @@ $("testkey").onclick = async () => {
   try {
     const level = $("level").value;
     const q = await fetchAI(level, getKey());
-    prefetch = Promise.resolve({level, q});
+    prefetch = Promise.resolve({level, q, tk: topicKey(DEFAULT_TOPICS)});
     msg.style.color = "var(--ok)"; msg.textContent = "KI funktioniert (" + store.get("wq_models", [""])[0] + ").";
   } catch (e) {
     msg.style.color = "var(--bad)"; msg.textContent = "KI-Test fehlgeschlagen: " + e.message;
