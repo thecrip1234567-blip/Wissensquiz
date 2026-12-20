@@ -161,12 +161,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <div id="histbody"></div>
   </details>
 
-  <footer>Version 19 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 20 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=19"></script>
+<script src="fragen.js?v=20"></script>
 <script>
-const APP_VERSION = "19";
+const APP_VERSION = "20";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -642,6 +642,7 @@ function startGame(){
 }
 
 function renderTurnHeader(){
+  updateEndButton();
   const t = game.turns[game.turn];
   const pl = game.players[t.p];
   const box = $("turn");
@@ -779,7 +780,12 @@ function render(){
   });
 }
 
+function updateEndButton(){
+  if (game) $("endgame").textContent = game.single ? "Runde beenden" : "⏹ Spiel vorzeitig beenden";
+}
+
 function updateNextButton(){
+  updateEndButton();
   const last = game.turn >= game.turns.length - 1;
   const allDone = game.current.every(q => q.given != null);
   if (game.single) { $("next").textContent = "Nächste Runde →"; return; }
@@ -873,25 +879,34 @@ function buildResultCard(data){
     card.append(big, msg);
     if (pl.total) card.appendChild(categoryStats(data.players, true));
   } else {
-    const ranked = data.players.slice().sort((a, b) => b.score - a.score || a.total - b.total);
-    const top = ranked[0].score;
-    const winners = ranked.filter(p => p.score === top);
+    const unequal = new Set(data.players.map(p => p.total)).size > 1;
+    const val = p => unequal ? (p.total ? p.score / p.total : 0) : p.score;
+    const ranked = data.players.slice().sort((a, b) => val(b) - val(a) || b.score - a.score);
+    const top = val(ranked[0]);
+    const winners = ranked.filter(p => val(p) === top);
+    if (data.early) {
+      const e = document.createElement("div");
+      e.className = "note";
+      e.textContent = "⏹ Spiel vorzeitig beendet" + (unequal ? " – nicht alle hatten gleich viele Fragen, deshalb zählt die Trefferquote in Prozent." : ".");
+      card.appendChild(e);
+    }
     const head = document.createElement("div");
     head.className = "big";
     head.style.fontSize = "26px";
     head.textContent = winners.length === 1 ? `🏆 ${winners[0].name} gewinnt!` : "🤝 Unentschieden!";
     const sub = document.createElement("div");
     sub.style.marginBottom = "14px";
-    sub.textContent = winners.length === 1 ? `mit ${top} richtigen Antworten` : `${winners.map(w => w.name).join(" und ")} mit je ${top} richtigen Antworten`;
+    const what = unequal ? `${Math.round(top * 100)} % richtigen Antworten` : `${top} richtigen Antworten`;
+    sub.textContent = winners.length === 1 ? `mit ${what}` : `${winners.map(w => w.name).join(" und ")} mit je ${what}`;
     card.append(head, sub);
     let place = 0, prev = null;
     ranked.forEach((p, i) => {
-      if (p.score !== prev) { place = i + 1; prev = p.score; }
+      if (val(p) !== prev) { place = i + 1; prev = val(p); }
       const row = document.createElement("div");
-      row.className = "rank" + (p.score === top ? " win" : "");
+      row.className = "rank" + (val(p) === top ? " win" : "");
       const a = document.createElement("span"); a.textContent = place === 1 ? "🥇" : place === 2 ? "🥈" : place === 3 ? "🥉" : place + ".";
       const n = document.createElement("span"); n.textContent = p.name;
-      const v = document.createElement("span"); v.textContent = `${p.score} / ${p.total}`;
+      const v = document.createElement("span"); v.textContent = `${p.score} / ${p.total}` + (unequal ? ` (${p.total ? Math.round(p.score / p.total * 100) : 0} %)` : "");
       row.append(a, n, v);
       card.appendChild(row);
     });
@@ -905,7 +920,7 @@ function finishGame(){
   game.finished = true;
   saveGame();
   prefetch = null;
-  const data = {single: game.single, players: game.players, elapsed: game.elapsed, dur: game.dur};
+  const data = {single: game.single, players: game.players, elapsed: game.elapsed, dur: game.dur, early: !!game.early};
   if (!game.single && game.players.some(p => p.total)) {
     history.unshift({...data, date: Date.now()});
     history = history.slice(0, 10);
@@ -942,9 +957,11 @@ function renderHistory(){
     const d = document.createElement("details");
     d.style.margin = "8px 0";
     const sm = document.createElement("summary");
-    const ranked = h.players.slice().sort((a, b) => b.score - a.score);
-    const top = ranked[0].score;
-    const win = ranked.filter(p => p.score === top).map(p => p.name).join(" & ");
+    const uneq = new Set(h.players.map(p => p.total)).size > 1;
+    const hv = p => uneq ? (p.total ? p.score / p.total : 0) : p.score;
+    const ranked = h.players.slice().sort((a, b) => hv(b) - hv(a));
+    const top = hv(ranked[0]);
+    const win = ranked.filter(p => hv(p) === top).map(p => p.name).join(" & ") + (h.early ? " · ⏹ vorzeitig" : "");
     sm.textContent = new Date(h.date).toLocaleString("de-DE", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) + ` · ${h.players.map(p => p.name).join(", ")} · 🏆 ${win}`;
     d.appendChild(sm);
     d.addEventListener("toggle", () => {
@@ -1098,7 +1115,8 @@ function renderDashboard(){
 $("endgame").onclick = () => {
   if (loading || !game) return;
   if (!game.players.some(p => p.total)) { game = null; store.del("wq_game"); showView("setup"); return; }
-  if (!confirm("Spiel jetzt beenden und Ergebnis anzeigen?")) return;
+  if (!confirm(game.single ? "Spiel jetzt beenden und Auswertung anzeigen?" : "Spiel vorzeitig beenden? Die Auswertung mit Statistik wird trotzdem angezeigt und gespeichert.")) return;
+  if (!game.single) game.early = true;
   finishGame();
 };
 
