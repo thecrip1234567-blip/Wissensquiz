@@ -179,12 +179,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <div id="histbody"></div>
   </details>
 
-  <footer>Version 24 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 25 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=24"></script>
+<script src="fragen.js?v=25"></script>
 <script>
-const APP_VERSION = "24";
+const APP_VERSION = "25";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -478,6 +478,7 @@ const DURATIONS = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60];
 let setup = Object.assign({single: true, count: 2, dur: 10, names: [], topics: [], pro: false, proTopics: []}, store.get("wq_setup", {}));
 if (setup.tv !== 22) { setup.topics = []; setup.proTopics = []; setup.tv = 22; }
 if (!Array.isArray(setup.topics)) setup.topics = [];
+setup.names = [];  // Namen beim Öffnen der App immer leer
 if (!Array.isArray(setup.proTopics)) setup.proTopics = [];
 const cleanTopics = (arr, max) => { const t = (arr || []).filter(k => TOPICS.some(x => x.key === k)); return TOPICS.map(x => x.key).filter(k => t.includes(k)).slice(0, max || MAX_TOPICS); };
 const playerTopics = i => cleanTopics(setup.topics[i]);
