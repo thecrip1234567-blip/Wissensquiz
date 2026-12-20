@@ -179,12 +179,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     <div id="histbody"></div>
   </details>
 
-  <footer>Version 23 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 24 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=23"></script>
+<script src="fragen.js?v=24"></script>
 <script>
-const APP_VERSION = "23";
+const APP_VERSION = "24";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -479,23 +479,24 @@ let setup = Object.assign({single: true, count: 2, dur: 10, names: [], topics: [
 if (setup.tv !== 22) { setup.topics = []; setup.proTopics = []; setup.tv = 22; }
 if (!Array.isArray(setup.topics)) setup.topics = [];
 if (!Array.isArray(setup.proTopics)) setup.proTopics = [];
-const cleanTopics = arr => { const t = (arr || []).filter(k => TOPICS.some(x => x.key === k)); return TOPICS.map(x => x.key).filter(k => t.includes(k)).slice(0, MAX_TOPICS); };
+const cleanTopics = (arr, max) => { const t = (arr || []).filter(k => TOPICS.some(x => x.key === k)); return TOPICS.map(x => x.key).filter(k => t.includes(k)).slice(0, max || MAX_TOPICS); };
 const playerTopics = i => cleanTopics(setup.topics[i]);
 const modeOf = () => !setup.single ? "multi" : setup.pro ? "pro" : "single";
-function topicPicker(getSel, setSel, extras, min){
+function topicPicker(getSel, setSel, extras, min, max){
   min = min || MAX_TOPICS;
+  max = max || MAX_TOPICS;
   const frag = document.createElement("div");
   const lbl = document.createElement("div");
   const chips = document.createElement("div");
   chips.className = "chips";
   const draw = () => {
     const sel = getSel();
-    const full = sel.length >= MAX_TOPICS;
+    const full = sel.length >= max;
     const ok = sel.length >= min;
     lbl.className = "tlabel" + (ok ? "" : " warn");
     if (min === MAX_TOPICS) lbl.textContent = full ? `✅ ${MAX_TOPICS} Themen ausgewählt` : `Themen: ${sel.length} von ${MAX_TOPICS} ausgewählt – bitte genau ${MAX_TOPICS} antippen`;
-    else lbl.textContent = !sel.length ? `Bitte mindestens 1 Thema antippen (bis zu ${MAX_TOPICS} möglich)` :
-      `✅ ${sel.length} ${sel.length === 1 ? "Thema" : "Themen"} ausgewählt` + (full ? " (Maximum erreicht)" : ` – weitere optional, bis zu ${MAX_TOPICS}`);
+    else lbl.textContent = !sel.length ? "Bitte mindestens 1 Thema antippen – oder alle" :
+      `✅ ${sel.length} ${sel.length === 1 ? "Thema" : "Themen"} ausgewählt` + (full ? " (alle)" : " – weitere optional");
     chips.innerHTML = "";
     TOPICS.forEach(t => {
       const b = document.createElement("button");
@@ -503,7 +504,7 @@ function topicPicker(getSel, setSel, extras, min){
       const on = sel.includes(t.key);
       if (on) b.classList.add("sel");
       else if (full) b.disabled = true;
-      b.onclick = () => { setSel(on ? sel.filter(k => k !== t.key) : cleanTopics(sel.concat(t.key))); $("setuperr").textContent = ""; draw(); };
+      b.onclick = () => { setSel(on ? sel.filter(k => k !== t.key) : cleanTopics(sel.concat(t.key), max)); $("setuperr").textContent = ""; draw(); };
       chips.appendChild(b);
     });
   };
@@ -514,7 +515,7 @@ function topicPicker(getSel, setSel, extras, min){
   quick.appendChild(clr);
   (extras || []).forEach(([txt, fn]) => {
     const b = document.createElement("button"); b.textContent = txt;
-    b.onclick = () => { setSel(cleanTopics(fn())); draw(); };
+    b.onclick = () => { setSel(cleanTopics(fn(), max)); draw(); };
     quick.appendChild(b);
   });
   draw();
@@ -555,8 +556,9 @@ function renderSetup(){
   if (modeOf() === "pro") {
     const hint = document.createElement("div");
     hint.className = "tlabel";
-    hint.textContent = "Wähle deine Themen – eins reicht, bis zu 4 sind möglich:";
-    pro.append(hint, topicPicker(() => cleanTopics(setup.proTopics), sel => { setup.proTopics = sel; store.set("wq_setup", setup); }, [], 1));
+    hint.textContent = "Wähle deine Themen – eins reicht, du kannst aber auch beliebig viele oder alle nehmen:";
+    pro.append(hint, topicPicker(() => cleanTopics(setup.proTopics, TOPICS.length), sel => { setup.proTopics = sel; store.set("wq_setup", setup); },
+      [["Alle Themen", () => TOPICS.map(t => t.key)]], 1, TOPICS.length));
   }
   $("pcount").value = String(setup.count);
   const names = $("names");
@@ -588,7 +590,7 @@ function renderSetup(){
   $("durlbl").hidden = setup.single;
   seg.hidden = setup.single;
   if (setup.single) {
-    $("plan").innerHTML = (setup.pro ? "<b>Einzelspieler Pro:</b> Alle 4 Fragen pro Runde kommen aus deinen gewählten Themen. Bei weniger als 4 Themen gibt es mehrere Fragen pro Thema.<br>" : "<b>Einzelspieler:</b> Allgemeinwissen, Naturwissenschaft, Geschichte und Alltagsmathematik.<br>") + "Du spielst so lange du willst – Runde für Runde mit je 4 Fragen.<br>Mit <b>„Runde beenden“</b> hörst du auf und siehst die Auswertung dieser Spielrunde.<br><small>Deine Ergebnisse werden unten in der Statistik Einzelspieler dauerhaft gesammelt.</small>";
+    $("plan").innerHTML = (setup.pro ? "<b>Einzelspieler Pro:</b> Die 4 Fragen pro Runde kommen aus deinen gewählten Themen. Bei weniger als 4 Themen gibt es mehrere Fragen pro Thema, bei mehr als 4 wechseln die Themen reihum.<br>" : "<b>Einzelspieler:</b> Allgemeinwissen, Naturwissenschaft, Geschichte und Alltagsmathematik.<br>") + "Du spielst so lange du willst – Runde für Runde mit je 4 Fragen.<br>Mit <b>„Runde beenden“</b> hörst du auf und siehst die Auswertung dieser Spielrunde.<br><small>Deine Ergebnisse werden unten in der Statistik Einzelspieler dauerhaft gesammelt.</small>";
     $("resume").hidden = !(game && !game.finished);
     return;
   }
@@ -761,10 +763,10 @@ function startGame(){
   if (!setup.single) {
     const bad = names.filter((_, i) => playerTopics(i).length !== MAX_TOPICS);
     if (bad.length) { $("setuperr").textContent = `Bitte für ${bad.join(", ")} genau ${MAX_TOPICS} Themen auswählen.`; return; }
-  } else if (setup.pro && !cleanTopics(setup.proTopics).length) {
+  } else if (setup.pro && !cleanTopics(setup.proTopics, TOPICS.length).length) {
     $("setuperr").textContent = "Bitte für Einzelspieler Pro mindestens 1 Thema auswählen."; return;
   }
-  const soloTopics = setup.pro ? cleanTopics(setup.proTopics) : DEFAULT_TOPICS.slice();
+  const soloTopics = setup.pro ? cleanTopics(setup.proTopics, TOPICS.length) : DEFAULT_TOPICS.slice();
   const p = planFor(names.length, setup.dur);
   game = {
     single: setup.single,
