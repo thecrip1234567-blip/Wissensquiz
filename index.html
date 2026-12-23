@@ -194,12 +194,12 @@ footer{font-size:12px;color:var(--muted);margin-top:28px;text-align:center}
     </div>
   </details>
 
-  <footer>Version 30 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
+  <footer>Version 31 · KI-Fragen von Google Gemini können in seltenen Fällen fehlerhaft sein.</footer>
 </main>
 
-<script src="fragen.js?v=30"></script>
+<script src="fragen.js?v=31"></script>
 <script>
-const APP_VERSION = "30";
+const APP_VERSION = "31";
 (async () => {
   try {
     const r = await fetch("version.txt?t=" + Date.now(), {cache: "no-store"});
@@ -609,7 +609,8 @@ function startPrefetch(){
 const BANK_TARGET = 3000;
 const PER_TOPIC = Math.ceil(BANK_TARGET / TOPICS.length);
 const BANK_BATCH = 40;
-const BANK_SPACING = 13000;          // höchstens ca. 5 Anfragen pro Minute (kostenloses Limit)
+const BANK_SPACING = 8000;           // Abstand zwischen zwei Abruf-Starts: höchstens ca. 7 pro Minute (kostenloses Limit)
+const BANK_PARALLEL = 3;             // so viele Abrufe laufen gleichzeitig
 const SUBS = {
   "Allgemeinwissen": ["Länder und Hauptstädte", "Feiertage und Bräuche", "Maße und Einheiten", "Rekorde", "Symbole und Flaggen", "Berufe", "Verkehr und Reisen", "Kalender und Zeit", "Sprichwörter", "Berühmte Bauwerke", "Erfindungen des Alltags", "Religionen und Mythen"],
   "Naturwissenschaft": ["Physik", "Chemie und Elemente", "Biologie und Zellen", "menschlicher Körper", "Astronomie und Weltall", "Geologie", "Wetter und Klima", "Genetik", "Energie", "Optik und Licht", "Akustik", "berühmte Wissenschaftler"],
@@ -668,7 +669,7 @@ function renderBank(msg){
   const fmt = n => n.toLocaleString("de-DE");
   $("bankcount").textContent = `${fmt(c)} / ${fmt(BANK_TARGET)} Fragen geladen (${Math.floor(pct)} %) · Schwierigkeit: ${level.charAt(0).toUpperCase() + level.slice(1)}`;
   const calls = TOPICS.reduce((a, t) => a + Math.ceil(Math.max(0, PER_TOPIC - topicHave(level, t.key)) / BANK_BATCH), 0);
-  const mins = Math.ceil(calls * BANK_SPACING / 60000);
+  const mins = Math.ceil(calls * Math.max(BANK_SPACING, 40000 / BANK_PARALLEL) / 60000);
   $("bankstatus").textContent = (dl.status ? dl.status + " " : "") + (c < BANK_TARGET && calls ? `Noch ca. ${mins} Minuten (${calls} Abrufe).` : "");
   $("banksum").textContent = `📥 Fragenpaket (${fmt(c)} / ${fmt(BANK_TARGET)})`;
   const b = $("bankstart");
@@ -683,42 +684,65 @@ async function runBank(){
   const level = dl.level;
   requestWake();
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
-  let fails = 0, last = 0, empty = 0;
+  // Mehrere Abrufe laufen gleichzeitig (je Thema höchstens einer), Starts sind über
+  // einen gemeinsamen Takt verteilt, damit das kostenlose Minutenlimit eingehalten wird.
+  const busy = new Set();
+  let nextSlot = 0, fails = 0, empty = 0, done = "";
+  const stop = msg => { if (dl.running) { dl.running = false; done = msg; renderBank(msg); } };
+  const slot = async () => {
+    const wait = Math.max(nextSlot, Date.now()) - Date.now();
+    nextSlot = Math.max(nextSlot, Date.now()) + BANK_SPACING;
+    if (wait > 0) await sleep(wait);
+  };
   renderBank("Download läuft …");
-  while (dl.running) {
-    const need = TOPICS.map(t => ({t, have: topicHave(level, t.key)})).filter(x => x.have < PER_TOPIC).sort((a, b) => a.have - b.have);
-    if (!need.length) { dl.running = false; renderBank("✅ Fertig! Alle 3.000 Fragen sind gespeichert und offline verfügbar."); break; }
-    const {t, have} = need[0];
-    const n = Math.max(10, Math.min(BANK_BATCH, PER_TOPIC - have));
-    const wait = last + BANK_SPACING - Date.now();
-    if (wait > 0) { renderBank(`⏳ Kurze Pause (Minutenlimit) … als Nächstes: ${t.icon} ${t.key}.`); await sleep(wait); if (!dl.running) break; }
-    last = Date.now();
-    renderBank(`⬇️ Lade ${t.icon} ${t.key} …`);
-    try {
-      const list = await fetchAI(level, getKey(), [t.key], buildBulkPrompt(level, t.key, n));
-      addToPool(level, list.map(q => ({...q, thema: t.key, icon: t.icon})));
-      fails = 0;
-      empty = topicHave(level, t.key) > have ? 0 : empty + 1;
-      if (empty >= 6) { dl.running = false; renderBank("⚠️ Die KI liefert gerade keine neuen Fragen. Bitte später erneut versuchen."); break; }
-    } catch (e) {
-      const raw = (e.raw || "") + " " + e.message;
-      if (e.status === 429) {
-        const sec = +((raw.match(/retry in ([\d.]+)s/i) || raw.match(/"retryDelay":"(\d+)s"/) || [])[1] || 0);
-        if (/PerDay/i.test(raw) || sec > 300) {
-          dl.running = false;
-          renderBank("⏸ Das kostenlose Tageslimit von Gemini ist erreicht. Morgen ab 9 Uhr einfach auf „Download fortsetzen“ tippen – alles Geladene bleibt gespeichert.");
-          break;
-        }
-        renderBank(`⏳ Minutenlimit erreicht, warte ${Math.max(30, Math.ceil(sec) || 60)} Sekunden …`);
-        await sleep(Math.max(30, Math.ceil(sec) || 60) * 1000);
-        continue;
+  async function worker(){
+    while (dl.running) {
+      const need = TOPICS.map(t => ({t, have: topicHave(level, t.key)}))
+        .filter(x => x.have < PER_TOPIC && !busy.has(x.t.key)).sort((a, b) => a.have - b.have);
+      if (!need.length) {
+        if (!busy.size && bankCount(level) >= BANK_TARGET) stop("✅ Fertig! Alle 3.000 Fragen sind gespeichert und offline verfügbar.");
+        if (!busy.size) return;
+        await sleep(1000); continue;
       }
-      if (++fails >= 3) { dl.running = false; renderBank("⚠️ Download angehalten: " + e.message + " – später erneut versuchen."); break; }
-      await sleep(5000);
+      const {t, have} = need[0];
+      busy.add(t.key);
+      try {
+        await slot();
+        if (!dl.running) break;
+        const n = Math.max(10, Math.min(BANK_BATCH, PER_TOPIC - topicHave(level, t.key)));
+        renderBank(`⬇️ Lade gleichzeitig: ${[...busy].map(k => catOf(k).icon).join(" ")}`);
+        const list = await fetchAI(level, getKey(), [t.key], buildBulkPrompt(level, t.key, n));
+        if (!dl.running) break;
+        addToPool(level, list.map(q => ({...q, thema: t.key, icon: t.icon})));
+        fails = 0;
+        empty = topicHave(level, t.key) > have ? 0 : empty + 1;
+        if (empty >= 6) stop("⚠️ Die KI liefert gerade keine neuen Fragen. Bitte später erneut versuchen.");
+        else renderBank("Download läuft …");
+      } catch (e) {
+        const raw = (e.raw || "") + " " + e.message;
+        if (e.status === 429) {
+          const sec = +((raw.match(/retry in ([\d.]+)s/i) || raw.match(/"retryDelay":"(\d+)s"/) || [])[1] || 0);
+          if (/PerDay/i.test(raw) || sec > 300) {
+            stop("⏸ Das kostenlose Tageslimit von Gemini ist erreicht. Morgen ab 9 Uhr einfach auf „Download fortsetzen“ tippen – alles Geladene bleibt gespeichert.");
+          } else {
+            const w = Math.max(30, Math.ceil(sec) || 60);
+            nextSlot = Math.max(nextSlot, Date.now() + w * 1000);   // alle Abrufe pausieren gemeinsam
+            if (dl.running) renderBank(`⏳ Minutenlimit erreicht, warte ${w} Sekunden …`);
+          }
+        } else if (++fails >= 3) {
+          stop("⚠️ Download angehalten: " + e.message + " – später erneut versuchen.");
+        } else {
+          nextSlot = Math.max(nextSlot, Date.now() + 5000);
+        }
+      } finally {
+        busy.delete(t.key);
+      }
     }
   }
+  await Promise.all(Array.from({length: BANK_PARALLEL}, (_, i) => sleep(i * 300).then(worker)));
+  dl.running = false;
   releaseWake();
-  renderBank();
+  renderBank(done || undefined);
 }
 $("bankstart").onclick = () => {
   if (dl.running) { dl.running = false; renderBank("⏸ Pausiert. Geladene Fragen bleiben gespeichert."); return; }
